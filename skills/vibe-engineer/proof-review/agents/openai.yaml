@@ -1,0 +1,3 @@
+interface:
+  display_name: "Proof Review"
+  short_description: "Review claims against the proof supplied for them"

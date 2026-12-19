@@ -1,0 +1,5 @@
+interface:
+  display_name: "Implement Spec"
+  short_description: "Implement a spec change or ticket graph with per-ticket proof and a final review."
+policy:
+  allow_implicit_invocation: false
