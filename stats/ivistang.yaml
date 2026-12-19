@@ -1,15 +1,36 @@
 username: ivistang
-updatedAt: 2026-12-19T13:55:41.653Z
+updatedAt: 2026-12-19T15:21:47.604Z
 skills:
   teamai:
     count: 2
     lastUsed: 2026-12-19T13:04:39.936Z
+  issue-tracker:
+    count: 1
+    lastUsed: 2026-12-19T13:56:00.416Z
+  gitea-cli:
+    count: 1
+    lastUsed: 2026-12-19T13:56:01.333Z
+  vibe-mode:
+    count: 1
+    lastUsed: 2026-12-19T13:56:05.890Z
+  to-tickets:
+    count: 1
+    lastUsed: 2026-12-19T13:56:13.579Z
+  implement-spec:
+    count: 1
+    lastUsed: 2026-12-19T13:56:13.731Z
+  rework-spec:
+    count: 1
+    lastUsed: 2026-12-19T13:56:14.031Z
+  triage:
+    count: 1
+    lastUsed: 2026-12-19T13:56:21.703Z
 interventions:
   sessions: 31
   interrupt: 0
   toolReject: 0
   correction: 7
-prompts: 603
+prompts: 609
 tokens:
   input: 0
   output: 0
@@ -67,10 +88,10 @@ daily:
     cacheReadTokens: 0
     cacheEligibleInputTokens: 0
   2026-12-19:
-    sessionsEnded: 3
-    sessionsSucceeded: 3
-    promptTurns: 18
-    durationMs: 4390819
+    sessionsEnded: 4
+    sessionsSucceeded: 4
+    promptTurns: 25
+    durationMs: 5550612
     sessionsCorrected: 0
     pricedRequests: 0
     costMicros: 0
@@ -82,7 +103,7 @@ attended:
     interrupt: 0
     toolReject: 0
     correction: 7
-  prompts: 603
+  prompts: 609
   tokens:
     input: 0
     output: 0
@@ -140,10 +161,10 @@ attended:
       cacheReadTokens: 0
       cacheEligibleInputTokens: 0
     2026-12-19:
-      sessionsEnded: 3
-      sessionsSucceeded: 3
-      promptTurns: 18
-      durationMs: 4390819
+      sessionsEnded: 4
+      sessionsSucceeded: 4
+      promptTurns: 25
+      durationMs: 5550612
       sessionsCorrected: 0
       pricedRequests: 0
       costMicros: 0
