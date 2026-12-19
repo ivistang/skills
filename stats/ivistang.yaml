@@ -1,5 +1,5 @@
 username: ivistang
-updatedAt: 2026-12-19T20:06:16.207Z
+updatedAt: 2026-12-19T20:40:11.981Z
 skills:
   teamai:
     count: 2
@@ -8,11 +8,11 @@ skills:
     count: 1
     lastUsed: 2026-12-19T13:56:00.416Z
   gitea-cli:
-    count: 1
-    lastUsed: 2026-12-19T13:56:01.333Z
-  vibe-mode:
     count: 2
-    lastUsed: 2026-12-19T17:58:23.759Z
+    lastUsed: 2026-12-19T20:38:01.662Z
+  vibe-mode:
+    count: 3
+    lastUsed: 2026-12-19T20:25:26.760Z
   to-tickets:
     count: 2
     lastUsed: 2026-12-19T17:58:21.268Z
@@ -26,17 +26,20 @@ skills:
     count: 1
     lastUsed: 2026-12-19T13:56:21.703Z
   retro:
-    count: 1
-    lastUsed: 2026-12-19T16:01:55.012Z
+    count: 2
+    lastUsed: 2026-12-19T20:30:35.863Z
   spec-archive:
     count: 1
     lastUsed: 2026-12-19T20:03:17.998Z
+  writing-for-agents:
+    count: 1
+    lastUsed: 2026-12-19T20:36:50.081Z
 interventions:
   sessions: 32
   interrupt: 0
   toolReject: 0
   correction: 8
-prompts: 658
+prompts: 660
 tokens:
   input: 0
   output: 0
@@ -96,8 +99,8 @@ daily:
   2026-12-19:
     sessionsEnded: 5
     sessionsSucceeded: 4
-    promptTurns: 74
-    durationMs: 15526948
+    promptTurns: 76
+    durationMs: 16502287
     sessionsCorrected: 1
     pricedRequests: 0
     costMicros: 0
@@ -109,7 +112,7 @@ attended:
     interrupt: 0
     toolReject: 0
     correction: 8
-  prompts: 658
+  prompts: 660
   tokens:
     input: 0
     output: 0
@@ -169,8 +172,8 @@ attended:
     2026-12-19:
       sessionsEnded: 5
       sessionsSucceeded: 4
-      promptTurns: 74
-      durationMs: 15526948
+      promptTurns: 76
+      durationMs: 16502287
       sessionsCorrected: 1
       pricedRequests: 0
       costMicros: 0
