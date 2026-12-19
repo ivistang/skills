@@ -1,0 +1,10 @@
+version: 1
+roles:
+  - id: vibe-engineer
+    description: vibe coding 工程师
+    resources:
+      knowledge: &a1
+        - common
+        - vibe-engineer
+      skills: *a1
+      agents: *a1
