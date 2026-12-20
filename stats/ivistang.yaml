@@ -1,5 +1,5 @@
 username: ivistang
-updatedAt: 2026-12-20T11:12:42.371Z
+updatedAt: 2026-12-20T12:38:54.770Z
 skills:
   teamai:
     count: 3
@@ -11,8 +11,8 @@ skills:
     count: 3
     lastUsed: 2026-12-19T21:53:10.979Z
   vibe-mode:
-    count: 10
-    lastUsed: 2026-12-20T10:57:52.159Z
+    count: 11
+    lastUsed: 2026-12-20T11:26:30.217Z
   to-tickets:
     count: 3
     lastUsed: 2026-12-19T21:53:10.973Z
@@ -25,9 +25,12 @@ skills:
   triage:
     count: 2
     lastUsed: 2026-12-19T21:53:04.109Z
+  bootstrap-vibe-mode:
+    count: 8
+    lastUsed: 2026-12-20T12:32:40.567Z
   writing-for-agents:
-    count: 6
-    lastUsed: 2026-12-20T03:55:05.962Z
+    count: 7
+    lastUsed: 2026-12-20T11:16:24.393Z
   spec-archive:
     count: 4
     lastUsed: 2026-12-20T03:36:57.294Z
@@ -40,18 +43,18 @@ skills:
   spec-propose:
     count: 2
     lastUsed: 2026-12-20T03:25:38.671Z
-  bootstrap-vibe-mode:
-    count: 2
-    lastUsed: 2026-12-20T04:05:36.131Z
   research:
     count: 1
     lastUsed: 2026-12-20T03:37:16.601Z
+  worktree:
+    count: 1
+    lastUsed: 2026-12-20T12:01:59.998Z
 interventions:
   sessions: 36
   interrupt: 0
   toolReject: 0
-  correction: 8
-prompts: 705
+  correction: 9
+prompts: 725
 tokens:
   input: 0
   output: 0
@@ -110,10 +113,10 @@ daily:
     cacheEligibleInputTokens: 0
   2026-12-19:
     sessionsEnded: 6
-    sessionsSucceeded: 5
-    promptTurns: 113
-    durationMs: 25174200
-    sessionsCorrected: 1
+    sessionsSucceeded: 4
+    promptTurns: 133
+    durationMs: 28477497
+    sessionsCorrected: 2
     pricedRequests: 0
     costMicros: 0
     cacheReadTokens: 0
@@ -133,8 +136,8 @@ attended:
     sessions: 36
     interrupt: 0
     toolReject: 0
-    correction: 8
-  prompts: 705
+    correction: 9
+  prompts: 725
   tokens:
     input: 0
     output: 0
@@ -193,10 +196,10 @@ attended:
       cacheEligibleInputTokens: 0
     2026-12-19:
       sessionsEnded: 6
-      sessionsSucceeded: 5
-      promptTurns: 113
-      durationMs: 25174200
-      sessionsCorrected: 1
+      sessionsSucceeded: 4
+      promptTurns: 133
+      durationMs: 28477497
+      sessionsCorrected: 2
       pricedRequests: 0
       costMicros: 0
       cacheReadTokens: 0
