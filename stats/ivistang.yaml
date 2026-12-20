@@ -1,5 +1,5 @@
 username: ivistang
-updatedAt: 2026-12-20T13:46:20.383Z
+updatedAt: 2026-12-20T15:42:05.127Z
 skills:
   teamai:
     count: 3
@@ -11,14 +11,14 @@ skills:
     count: 5
     lastUsed: 2026-12-20T12:50:15.614Z
   vibe-mode:
-    count: 11
-    lastUsed: 2026-12-20T11:26:30.217Z
+    count: 12
+    lastUsed: 2026-12-20T13:48:30.798Z
   to-tickets:
-    count: 3
-    lastUsed: 2026-12-19T21:53:10.973Z
+    count: 4
+    lastUsed: 2026-12-20T15:14:03.152Z
   implement-spec:
-    count: 6
-    lastUsed: 2026-12-20T10:51:14.421Z
+    count: 7
+    lastUsed: 2026-12-20T14:13:30.699Z
   rework-spec:
     count: 2
     lastUsed: 2026-12-19T21:53:04.419Z
@@ -26,20 +26,20 @@ skills:
     count: 2
     lastUsed: 2026-12-19T21:53:04.109Z
   writing-for-agents:
-    count: 9
-    lastUsed: 2026-12-20T13:04:50.568Z
+    count: 10
+    lastUsed: 2026-12-20T13:49:13.755Z
   bootstrap-vibe-mode:
     count: 8
     lastUsed: 2026-12-20T12:32:40.567Z
   spec-archive:
-    count: 4
-    lastUsed: 2026-12-20T03:36:57.294Z
+    count: 7
+    lastUsed: 2026-12-20T15:14:03.101Z
   spec-explore:
     count: 4
     lastUsed: 2026-12-20T03:37:16.427Z
   retro:
-    count: 2
-    lastUsed: 2026-12-19T20:30:35.863Z
+    count: 3
+    lastUsed: 2026-12-20T13:48:30.920Z
   spec-propose:
     count: 2
     lastUsed: 2026-12-20T03:25:38.671Z
@@ -53,8 +53,8 @@ interventions:
   sessions: 36
   interrupt: 0
   toolReject: 0
-  correction: 9
-prompts: 742
+  correction: 10
+prompts: 776
 tokens:
   input: 0
   output: 0
@@ -114,8 +114,8 @@ daily:
   2026-12-19:
     sessionsEnded: 6
     sessionsSucceeded: 4
-    promptTurns: 150
-    durationMs: 32090175
+    promptTurns: 184
+    durationMs: 36830567
     sessionsCorrected: 2
     pricedRequests: 0
     costMicros: 0
@@ -136,8 +136,8 @@ attended:
     sessions: 36
     interrupt: 0
     toolReject: 0
-    correction: 9
-  prompts: 742
+    correction: 10
+  prompts: 776
   tokens:
     input: 0
     output: 0
@@ -197,8 +197,8 @@ attended:
     2026-12-19:
       sessionsEnded: 6
       sessionsSucceeded: 4
-      promptTurns: 150
-      durationMs: 32090175
+      promptTurns: 184
+      durationMs: 36830567
       sessionsCorrected: 2
       pricedRequests: 0
       costMicros: 0
