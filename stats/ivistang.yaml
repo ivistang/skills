@@ -1,48 +1,54 @@
 username: ivistang
-updatedAt: 2026-12-19T21:52:12.862Z
+updatedAt: 2026-12-20T02:22:04.389Z
 skills:
   teamai:
     count: 2
     lastUsed: 2026-12-19T13:04:39.936Z
   issue-tracker:
-    count: 1
-    lastUsed: 2026-12-19T13:56:00.416Z
+    count: 2
+    lastUsed: 2026-12-19T21:53:04.099Z
   gitea-cli:
-    count: 2
-    lastUsed: 2026-12-19T20:38:01.662Z
-  vibe-mode:
     count: 3
-    lastUsed: 2026-12-19T20:25:26.760Z
+    lastUsed: 2026-12-19T21:53:10.979Z
+  vibe-mode:
+    count: 4
+    lastUsed: 2026-12-19T21:52:58.555Z
   to-tickets:
-    count: 2
-    lastUsed: 2026-12-19T17:58:21.268Z
+    count: 3
+    lastUsed: 2026-12-19T21:53:10.973Z
   implement-spec:
-    count: 2
-    lastUsed: 2026-12-19T18:06:03.365Z
+    count: 3
+    lastUsed: 2026-12-19T21:53:04.412Z
   rework-spec:
-    count: 1
-    lastUsed: 2026-12-19T13:56:14.031Z
+    count: 2
+    lastUsed: 2026-12-19T21:53:04.419Z
   triage:
-    count: 1
-    lastUsed: 2026-12-19T13:56:21.703Z
+    count: 2
+    lastUsed: 2026-12-19T21:53:04.109Z
   retro:
     count: 2
     lastUsed: 2026-12-19T20:30:35.863Z
   spec-archive:
-    count: 1
-    lastUsed: 2026-12-19T20:03:17.998Z
+    count: 2
+    lastUsed: 2026-12-19T21:53:04.423Z
   writing-for-agents:
-    count: 1
-    lastUsed: 2026-12-19T20:36:50.081Z
+    count: 2
+    lastUsed: 2026-12-19T21:52:44.794Z
   spec-explore:
+    count: 2
+    lastUsed: 2026-12-19T21:56:01.385Z
+  spec-propose:
     count: 1
-    lastUsed: 2026-12-19T20:43:33.779Z
+    lastUsed: 2026-12-19T21:56:01.379Z
+  bootstrap-vibe-mode:
+    count: 1
+    lastUsed: 2026-12-19T21:56:01.790Z
 interventions:
-  sessions: 34
+  sessions: 35
   interrupt: 0
   toolReject: 0
   correction: 8
-prompts: 667
+prompts: 670
 tokens:
   input: 0
   output: 0
@@ -100,10 +106,10 @@ daily:
     cacheReadTokens: 0
     cacheEligibleInputTokens: 0
   2026-12-19:
-    sessionsEnded: 5
-    sessionsSucceeded: 4
-    promptTurns: 82
-    durationMs: 17717783
+    sessionsEnded: 6
+    sessionsSucceeded: 5
+    promptTurns: 86
+    durationMs: 19044669
     sessionsCorrected: 1
     pricedRequests: 0
     costMicros: 0
@@ -111,11 +117,11 @@ daily:
     cacheEligibleInputTokens: 0
 attended:
   interventions:
-    sessions: 34
+    sessions: 35
     interrupt: 0
     toolReject: 0
     correction: 8
-  prompts: 667
+  prompts: 670
   tokens:
     input: 0
     output: 0
@@ -173,10 +179,10 @@ attended:
       cacheReadTokens: 0
       cacheEligibleInputTokens: 0
     2026-12-19:
-      sessionsEnded: 5
-      sessionsSucceeded: 4
-      promptTurns: 82
-      durationMs: 17717783
+      sessionsEnded: 6
+      sessionsSucceeded: 5
+      promptTurns: 86
+      durationMs: 19044669
       sessionsCorrected: 1
       pricedRequests: 0
       costMicros: 0
