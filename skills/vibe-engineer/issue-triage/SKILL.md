@@ -1,6 +1,6 @@
 ---
 name: issue-triage
-description: Triage issues with labels and an evidence-based reply. Use when triaging a new or updated issue: verify the claim, check duplicates and prior rulings, apply labels, and post a triage comment.
+description: "Triage issues with labels and an evidence-based reply. Use when triaging a new or updated issue: verify the claim, check duplicates and prior rulings, apply labels, and post a triage comment."
 ---
 
 # Issue triage
