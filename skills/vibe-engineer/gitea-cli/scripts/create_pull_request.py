@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Create or update a pull request via the tea CLI with verified body round-trip.
 
-Field-mode trap this script pins: `tea api -f body=@path` sends the LITERAL
-string `@path` (a PR once shipped with a file path as its body); only `-F`
-reads `@file`. This script always uses `-F` and then reads back the PR and
+`tea api -f body=@path` sends the literal string `@path`; only `-F` reads
+`@file`. This script always uses `-F` and then reads back the PR and
 byte-compares the stored body against the source, so a silent field-mode
-failure can never pass unnoticed.
+failure cannot pass unnoticed.
 
 Create:
     create_pull_request.py --base <branch> --head <branch> -t "<title>"
@@ -27,9 +26,15 @@ import tempfile
 from pathlib import Path
 
 
+REPO_OVERRIDE: str | None = None
+
+
 def run_tea_api(args: list[str]) -> dict:
+    command = ["tea", "api", *args]
+    if REPO_OVERRIDE:
+        command += ["--repo", REPO_OVERRIDE]
     result = subprocess.run(
-        ["tea", "api", *args],
+        command,
         capture_output=True,
         text=True,
     )
@@ -49,10 +54,7 @@ def resolve_body(args: argparse.Namespace) -> str:
         sys.exit(1)
     if args.body is not None:
         return args.body
-    path = Path(args.body_file)
-    if not path.is_absolute():
-        sys.stderr.write(f"--body-file must be an absolute path, got: {args.body_file}")
-        sys.exit(1)
+    path = Path(args.body_file).expanduser()
     if not path.is_file():
         sys.stderr.write(f"body file not found: {args.body_file}")
         sys.exit(1)
@@ -80,7 +82,13 @@ def main() -> None:
     body_group = parser.add_mutually_exclusive_group(required=True)
     body_group.add_argument("--body")
     body_group.add_argument("--body-file")
+    parser.add_argument(
+        "--repo",
+        help="Gitea repository slug or local repository path passed to tea; default infers from the current Git remote",
+    )
     args = parser.parse_args()
+    global REPO_OVERRIDE
+    REPO_OVERRIDE = args.repo
 
     body_args, body = write_body_payload(args)
 

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Issue Triage"
+  short_description: "Triage issues with labels and an evidence-based reply"
+policy:
+  allow_implicit_invocation: false

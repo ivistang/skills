@@ -1,0 +1,5 @@
+interface:
+  display_name: "Disposition"
+  short_description: "Disposition in-flight candidates as current, deferred, or wontfix"
+policy:
+  allow_implicit_invocation: false

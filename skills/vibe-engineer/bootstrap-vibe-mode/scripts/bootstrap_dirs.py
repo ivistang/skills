@@ -14,12 +14,15 @@ FIXED_DIRS = [
     "domains",
     "workflow",
     "runbook",
+    "runbook/kb",
+    "runbook/lessons",
     "notes",
     "notes/research",
     "notes/idea",
     "progress",
     "progress/handoffs",
     "tmp",
+    "repos",
 ]
 
 
@@ -28,6 +31,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".", help="project home root (default: current directory)")
     parser.add_argument("--dry-run", action="store_true", help="print planned directories without creating them")
     args = parser.parse_args(argv)
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        print(
+            "bootstrap-vibe-mode: error: PyYAML is required by the skill scripts; install it "
+            "for this python3 (for example `python3 -m pip install pyyaml`)",
+            file=sys.stderr,
+        )
+        return 1
     root = Path(args.root).resolve()
     if not root.is_dir():
         print(f"bootstrap-vibe-mode: error: project home root does not exist: {root}", file=sys.stderr)

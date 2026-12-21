@@ -2,8 +2,15 @@
 
 Use this reference when `state.md` has `stage: retro`.
 
-1. **Invoke `retro` and record its report.** Pass the session and change evidence. The skill only investigates and reports candidates; it does not edit repository rules or workflow state. Record each reported candidate with `retro-add` as `pending`; if none exists, continue.
-2. **Apply authorized modifications.** For each candidate, obtain the user's decision and route repository structure to `repo-verifier`, project documentation to its owning flow, and agent-environment skills to direct maintenance with `writing-for-agents`. Repository edits follow the owning change and review flow; skill maintenance stays separate from project tickets and changes. Resolve each candidate as `completed` or `rejected` with its evidence pointer.
-3. **Close the workflow.** When no candidates are pending, report the result and ask the user explicitly whether to close. Only after explicit confirmation, run `set --stage done --confirm-done`.
+At entry, load `retro`.
 
-Retro may span multiple sessions; keep `stage: retro` while any candidate or report is pending. `repo-verifier` is a guard-action destination, not a stage. The terminal `done` state has no stage reference.
+1. **Run retro and record its report.** Run `retro` on the current session and tracked change. Record each reported improvement candidate with `retro-add` as `pending`. For a reported recurring failure class, load the `lesson` skill and record it as a lesson with its occurrence pointers instead; keep one pending record per fact and cite the lesson ID from any related candidate. When no candidates or lessons exist, continue to step 4.
+2. **Apply authorized candidate modifications.** For each retro candidate, ask the user whether to apply or reject it, then act on the decision:
+   - repository structure: load `repo-verifier` and perform its guard action;
+   - project documentation: edit the repository document the candidate names through the repository's normal documentation and review flow;
+   - agent-environment documents and skills: load `writing-for-agents` and edit them directly.
+   Resolve each candidate as `completed` or `rejected` with its evidence pointer. End when every retro candidate has an outcome and evidence pointer.
+3. **Resolve lessons and persist runbook lessons.** Load the `lesson` skill. For every pending lesson, get the user's decision and resolve it under the skill's rules: load `repo-verifier` for guard or rule encoding, write a runbook lesson under `runbook/lessons/`, dismiss it, or hand it off. Only this stage writes or edits runbook lessons and refreshes the `lessons` collection with the `qmd` skill. Run the `lesson` skill's `pending` gate for this change and its `runbook-check`; end when no lesson is pending and the runbook check passes.
+4. **Close the workflow.** Report each candidate's outcome and each lesson's outcome and evidence pointer. Ask the user explicitly whether to close; only after explicit confirmation run `set --change <change> --stage done --confirm-done`.
+
+Retro may span multiple sessions.

@@ -1,84 +1,57 @@
 # Delegation conventions
 
-A delegation is the full input for one agent run. Every implementer, ticket reviewer, merger, and final reviewer dispatch has its own delegation file and a paired report file. The subagent receives a short prompt containing only the delegation's absolute path; the delegation, not the prompt, carries the scope and context.
+A delegation is the full run-specific input for one agent run. Every implementer, ticket reviewer, merger, and final reviewer dispatch has one delegation file and one paired report file. [ORCHESTRATOR.md](ORCHESTRATOR.md#dispatch-instruction) holds the dispatch prompt template. The delegation, not the prompt, carries the scope and context.
 
 ## Pairing and naming
 
-Run `orchestration.py delegate --stage <implement|rework> --role <role> --item <item>` in the integration worktree. It allocates the next attempt across both stages and the legacy flat layout, creates the delegation skeleton, and names its paired report path. The shared progress remains at project home `progress/vibe/<effort-id>/orchestration/progress.md`; one-run artifacts use the owning stage (`progress/` is local process state ignored by the project home repo):
+Run `orchestration.py delegate --role <role> --item <item>` from the integration worktree root; omit `--item` for a final reviewer. The script resolves the current round from Vibe Mode's `state.md`, allocates the next attempt for the role/item stem across every `orchestration-round-*/delegations` directory, generates the delegation skeleton, names its paired report path, and injects pair-specific role instructions from `.vibe/role-instructions/<repo-name>/` under `## Custom instructions`. It prints the delegation and report paths.
 
-| Role | Delegation path under `progress/vibe/<effort-id>/orchestration/` | Report path under the same root |
+The current round's files live under project home `progress/vibe/<effort-id>/orchestration-round-<NN>/`:
+
+| Role | Delegation path under the round directory | Report path under the round directory |
 |---|---|---|
-| `implementer` | `<stage>/delegations/implementer-<item>-a<N>.md` | `<stage>/reports/implementer-<item>-a<N>-report.md` |
-| `merger` | `<stage>/delegations/merger-<item>-a<N>.md` | `<stage>/reports/merger-<item>-a<N>-report.md` |
-| `ticket-reviewer` | `<stage>/delegations/review-ticket-<item>-a<N>.md` | `<stage>/reports/review-ticket-<item>-a<N>-report.md` |
-| `final-reviewer` | `<stage>/delegations/review-final-<kind>-a<N>.md` | `<stage>/reports/review-final-<kind>-a<N>-report.md` |
+| `implementer` | `delegations/implementer-<item>-a<attempt>.md` | `reports/implementer-<item>-a<attempt>-report.md` |
+| `merger` | `delegations/merger-<item>-a<attempt>.md` | `reports/merger-<item>-a<attempt>-report.md` |
+| `ticket-reviewer` | `delegations/review-ticket-<item>-a<attempt>.md` | `reports/review-ticket-<item>-a<attempt>-report.md` |
+| `final-reviewer` | `delegations/review-final-a<attempt>.md` | `reports/review-final-a<attempt>-report.md` |
 
-For a final reviewer, `<kind>` is `initial` or `cursor` in stage `implement`, and `incremental` in stage `rework`.
+Attempt numbers are never reused across rounds. A final reviewer takes no `--item`.
 
-The script writes the stage and absolute paths for the role manual, shared `progress.md`, and the report into the skeleton. Fill every remaining field. A failed dispatch leaves the delegation in place for retry without reconstructing the long prompt.
+The skeleton carries the round, item, role manual path, progress path, report path, section headings, and Custom instructions. Fill every remaining section. A failed run retries from the same delegation file; a fresh attempt requires a new `delegate` call.
 
-## Required fields
+## Delegation contents
 
-Every delegation carries:
+Each delegation carries pointers and run-specific content for one run; the role manual defines how the role uses them. Fill every section:
 
-- **Stage and attempt**, plus the exact role manual path.
-- **Item pointer**: the ticket number, change task, change-owned fix ID, or named work item; for a final review, its kind (`initial`, `incremental`, or `cursor`).
-- **Contract pointers**: any linked change artifacts, complete target specs, ticket body or change-owned fix record, and the specific ticket comments the role must read.
-- **Repository-operations pointer**: the repository document that selects the concrete issue-tracker/PR adapter and local implementation rules; use it for provider operations instead of embedding provider commands in this delegation.
-- **Worktree and branch** for the run, with the exact base SHA and HEAD SHA.
-- **Scope pointers** to the diff range, source areas, and acceptance criteria under this run, rather than pasted copies.
-- **Restated requirement** for a Rework dispatch: one sentence naming the goal, problem, and expected effect, plus any user-supplied or user-confirmed implementation detail and the authoritative record pointer.
-- **Verification duties**: the repository-documented commands and lanes this role must run, expressed as pointers to the project docs, plus any role-specific targeted check.
-- **Completion criteria**: what must be true for the run to count as complete.
-- **Paired report path** and the report minimums for this role.
+- **Item**: the ticket id for an implementation or fix work item; a final reviewer carries `round final review`. Use the ticket id, never a Gitea issue identifier.
+- **Worktree and branch**: the absolute worktree path, branch, and repository for the run; the dispatch prompt repeats the worktree path.
+- **Base and HEAD**: the exact base SHA and HEAD SHA for this run; for a final review, the review base and reviewed HEAD.
+- **Contract pointers**: the change proposal, design, complete target specs, numbered tasks, and the ticket body with its numbered acceptance criteria (for a fix ticket, the body restatement and its own acceptance criteria). Name the specific ticket comments the role must read by kind and slug.
+- **Lesson pointers**: current effort lesson records or relevant runbook lessons for this work item, or `none`; the role loads the `lesson` skill when a pointer applies.
+- **Repository operations**: pointers to the repository's documented development, testing, coding-standards, commit, and merge rules for this run; the coordinator's shared-guard or root-config approval pointer when the run touches one.
+- **Scope pointers**: the diff range, source areas, and acceptance criteria under this run.
+- **Restated requirement**: for a fix ticket dispatch, the pointer to the ticket body's defect restatement; for an implementation ticket dispatch, the pointer to the approved ticket body.
+- **Verification duties**: the repository-documented commands and lanes this role must run, as pointers to the project docs, plus any targeted check this run adds.
+- **Completion criteria**: the checkable conditions that end the run.
+- **Custom instructions**: the pair-specific instructions injected from `.vibe/role-instructions/<repo-name>/`; edit the matching role file there before dispatch to change them.
 
-Delegations carry run-specific content only. Point to specs, comments, and `progress.md`; do not copy them into the delegation. If a requirement or acceptance criterion changes, update or reconfirm the authoritative contract before changing the delegation. Finding IDs, ticket numbers, and review references are routing labels: they live in the delegation, ticket comments, and PR records — code comments describe current behavior and carry none of them.
+Delegations carry pointers only; do not copy tickets, comments, or `progress.md` into them. If a requirement or acceptance criterion changes, update or reconfirm the authoritative contract before changing the delegation.
 
-## Role-specific minimums
+## Role-specific additions
 
-- **Implementer**: ticket body or change-owned fix record and comments, base/HEAD, the branch to commit on, the change-period probe and graduation duties, and the Decomposition comment duty. For a ticket that draws on an upstream capability, the version-verification source and the reuse boundary. The implementer never pushes or merges.
-- **Ticket reviewer**: the work-item build contract, the implementer HEAD diff, the Decomposition comment, the acceptance-criterion mapping, and the probes/tests to inspect. Name the exact diff range so the review covers this work item only.
-- **Merger**: the exact reviewed SHA, the merge target, the coordinator's shared-guard/root-config approval pointer when applicable, the handoff categories, and the work item's acceptance criteria. The merger admits only the reviewed SHA.
-- **Final reviewer**: the complete target specs and change design when a change is linked (otherwise the ticket set and approved contract), the overall diff range, every affected ticket and change-owned fix's Pre-merge review and Merge verification comments, the review kind (`initial`, `incremental`, or `cursor`), and the last passing final-reviewed SHA for an incremental review. For a cursor review also the milestone or phase name, base cursor SHA (or change base), tickets and merge evidence in the range, and the diff range.
+Beyond the shared fields, each role's delegation adds:
 
-## Reuse and freshness
+- **Implementer**: for a ticket that draws on an upstream capability, the version-verification source and the reuse boundary.
+- **Ticket reviewer**: the Decomposition comment pointer for an implementation ticket, the acceptance-criterion mapping, and the probes or tests to inspect.
+- **Merger**: the exact reviewed SHA, the merge target, and the scratch handoff categories (as defined by the `scratch` skill).
+- **Final reviewer**: every affected ticket's Pre-merge review and Merge verification comments.
 
-Implement-stage same-ticket review fixes reuse the original implementer by default, through a follow-up delegation that carries the exact findings and the current merged tree. Use a fresh implementer only when the original is unavailable.
+## Agent reuse
 
-User-driven Rework dispatches a new rework implementer for every affected work item; it never resumes an implement-stage subagent. Within one Rework round, review findings return to that round's assigned implementer. Every formal ticket review uses a fresh reviewer, including a fix re-review. Supply the reviewer with only the work-item contract, previous findings, exact fix delta, and relevant comments; do not carry the implementer's whole evolving context into a new review.
+Within a round, review findings return to that round's assigned implementer(s) through a follow-up delegation carrying the exact findings and the current merged tree. Use a fresh implementer only when the assigned one is unavailable.
 
-The final reviewer is also fresh for each formal final review. Implement-stage findings return to the corresponding original implementers; Rework findings return to the current round's assigned rework implementers. A fresh final review then covers the delta.
-
-## Verification duties
-
-Delegations point to the repository's development and testing documents for the actual command set; they do not invent a parallel recipe. For every role:
-
-- The implementer verifies its committed tree with the project-documented commands and keeps scenario probes under the worktree's scratch area.
-- The ticket reviewer checks acceptance-criterion verifiability statically and runs only a minimal targeted check where evidence is high-risk and insufficient. It does not rerun the full acceptance suite.
-- The merger runs the project-documented required gates and the ticket's targeted acceptance criteria and covering acceptance once on the merged tree, independently observing the results.
-- The final reviewer uses the ticket proofs and merge evidence rather than re-running every ticket check; it may sample a high-risk acceptance path when the record is insufficient.
-
-Probes copied from an implementation worktree to the integration worktree change depth. Follow the repository's scratch document for the handoff path and the import discipline that keeps the named copy runnable.
+Later rounds use fresh subagents: dispatch a fresh implementer for every affected work item in every new round, a fresh reviewer for every formal ticket review including a fix re-review, and a fresh final reviewer for every formal final review. Supply a reviewer with only the work-item contract, previous findings, exact fix delta, and relevant ticket comments.
 
 ## Reports
 
-Each role writes its report as the run's last action. A report is a short handoff, not the durable record: it cites commits, ticket comments, and evidence paths instead of restating them. Durable conclusions land in the ticket comment or PR first.
-
-Required in every report:
-
-- **Status**: complete or blocked, with the blocking reason.
-- **Commits**: the branch commit range or the merge commit.
-- **Verification**: commands with pass/fail results and any bounded timeout.
-
-Role minimums:
-
-- **Implementer**: probe paths and how to run them; pointer to its Decomposition comment; shared-guard or root-config changes called out explicitly; a fix or rework round adds a short coding-standards conformance note on the delta.
-- **Ticket reviewer**: separate Standards and Spec verdicts, findings by severity, reviewed SHA, and the acceptance-criterion verification table.
-- **Merger**: reviewed SHA, merge commit, per-criterion post-merge verdicts with evidence pointers, handoff categories, and unresolved reds.
-- **Final reviewer**: requirement/scenario to work-item/commit/merge evidence matrix, cross-item findings, verdict, review kind/range, exact reviewed SHA, and durable Final review record pointer; a passing initial or incremental review names the new final-reviewed SHA, while a failed review leaves the previous baseline unchanged. For a cursor review also the milestone or phase, cursor base SHA, and reviewed/cursor SHA.
-
-The coordinator rejects a dispatch whose report is missing or lacks these parts, retries through the original delegation, and before cleanup confirms each report's durable conclusions reached the cited ticket or PR record.
-
-## Boundaries
-
-No implementation, review, or merge role pushes a branch, creates or switches a PR, edits proposal or target specs, decides a contract, closes a ticket, or archives a change. Those are coordinator or user operations. The coordinator owns `progress.md`; subagents never write it.
+Each delegation pairs with one report path; the role manual defines the report's required contents. The coordinator rejects a report missing any required part and retries through the original delegation, and confirms each report's durable conclusions reached the cited ticket record before treating the run as complete.
