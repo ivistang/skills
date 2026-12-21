@@ -1,5 +1,5 @@
 username: ivistang
-updatedAt: 2026-12-21T19:02:15.952Z
+updatedAt: 2026-12-21T19:02:49.452Z
 skills:
   teamai:
     count: 4
@@ -70,8 +70,11 @@ skills:
   proof-review:
     count: 1
     lastUsed: 2026-12-21T17:33:50.871Z
+  issue-triage:
+    count: 1
+    lastUsed: 2026-12-21T19:02:35.406Z
 interventions:
-  sessions: 43
+  sessions: 44
   interrupt: 0
   toolReject: 0
   correction: 12
@@ -156,7 +159,7 @@ daily:
     sessionsEnded: 4
     sessionsSucceeded: 3
     promptTurns: 112
-    durationMs: 28408430
+    durationMs: 28525008
     sessionsCorrected: 1
     pricedRequests: 0
     costMicros: 0
@@ -164,7 +167,7 @@ daily:
     cacheEligibleInputTokens: 0
 attended:
   interventions:
-    sessions: 43
+    sessions: 44
     interrupt: 0
     toolReject: 0
     correction: 12
@@ -249,7 +252,7 @@ attended:
       sessionsEnded: 4
       sessionsSucceeded: 3
       promptTurns: 112
-      durationMs: 28408430
+      durationMs: 28525008
       sessionsCorrected: 1
       pricedRequests: 0
       costMicros: 0
