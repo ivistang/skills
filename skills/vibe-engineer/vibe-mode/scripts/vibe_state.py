@@ -10,49 +10,348 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import NoReturn
+
+sys.dont_write_bytecode = True
+
+try:
+    import yaml
+except ImportError:
+    raise SystemExit(
+        "vibe_state: PyYAML is required; install it for this python3 "
+        "(for example `python3 -m pip install pyyaml`)"
+    )
 
 CHANGES = Path("changes")
 ARCHIVE = CHANGES / "archive"
 REPOS_ROOT = Path("repos")
 STATE_ROOT = Path("progress/vibe")
-STAGES = ("explore", "propose", "tickets", "implement", "rework", "integrating", "retro", "done")
-PRE_IMPLEMENT = {"explore", "propose", "tickets"}
+STAGES = ("change", "implement", "integrating", "retro", "done")
+PRE_IMPLEMENT = {"change"}
 STATUSES = ("active", "paused", "interrupted", "blocked", "done")
-TRIAGE_OUTCOMES = ("current", "deferred", "wontfix")
-TRIAGE_STATUSES = ("pending", *TRIAGE_OUTCOMES)
-TRIAGE_SUMMARY_LIMIT = 240
+CANDIDATE_DISPOSITIONS = ("pending", "current", "deferred", "wontfix")
+CANDIDATE_OUTCOMES = ("current", "deferred", "wontfix")
+CANDIDATE_CATEGORIES = ("none", "bug", "enhancement")
+CANDIDATE_FIELDS = (
+    "id",
+    "disposition",
+    "category",
+    "summary",
+    "evidence",
+    "reason",
+    "impact",
+    "exit",
+    "blocked_by",
+)
+CANDIDATE_SUMMARY_LIMIT = 240
 STAGE_REFERENCE = {
-    "explore": "reference/EXPLORE.md",
-    "propose": "reference/PROPOSE.md",
-    "tickets": "reference/TICKETS.md",
+    "change": "reference/SPEC-INTERVIEW.md",
     "implement": "reference/IMPLEMENT.md",
-    "rework": "reference/REWORK.md",
     "integrating": "reference/INTEGRATING.md",
     "retro": "reference/RETRO.md",
     "done": "none",
 }
-LEGACY_STAGES = {"after-merged": "integrating"}
+LEGACY_STAGES = {
+    "explore": "change",
+    "propose": "change",
+    "after-merged": "integrating",
+    "tickets": "implement",
+    "rework": "implement",
+}
+LEGACY_ROUNDS = {"tickets": "0", "rework": "1"}
 CHANGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-DEPENDENCY_LINE = re.compile(r"(?mi)^\s*Change dependencies:\s*(.*?)\s*$")
-BACKTICK = re.compile(r"`([^`\n]+)`")
+CHANGE_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
-TRIAGE_RECORD = re.compile(
-    r"- (pending|current|deferred|wontfix) \| (c[1-9][0-9]*) \| "
-    r"(#[1-9][0-9]*|none) \| (c[1-9][0-9]*(?:,[ ]?c[1-9][0-9]*)*|none) \| ([^|]+)"
+CANDIDATE_ID = re.compile(r"c[1-9][0-9]*")
+ROUND_TEXT = re.compile(r"[0-9]+")
+ROUND_TICKET = re.compile(r"^spec--implement-(0|[1-9][0-9]*)(?:\.md)?$")
+EXIT_PATTERNS = (
+    re.compile(r"issue:#[1-9][0-9]*"),
+    re.compile(r"ticket:[A-Za-z0-9][A-Za-z0-9._-]*"),
+    re.compile(r"idea:[A-Za-z0-9][A-Za-z0-9._/-]*"),
+    re.compile(r"out-of-scope:[A-Za-z0-9][A-Za-z0-9._/-]*"),
 )
-LESSON_LIMIT_EFFORT = 3
-LESSON_LIMIT_TOTAL = 5
-HISTORY_LIMIT = 20
+KNOWN_EVENTS = (
+    "user-decision-required",
+    "round-ready-for-review",
+    "implementation-interrupted",
+    "post-merge-attention-required",
+)
+WAITING_EVENTS = ("none", *KNOWN_EVENTS)
+DEFAULT_MAX_PARALLEL_AGENTS = 3
+DEFAULT_WORKTREE_ROOT = "repos/.worktrees"
+DEFAULT_TIMEOUT_SECONDS = 5
+MAX_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 0.1
+SHOW_HISTORY_LIMIT = 5
+POINTER_LINE = re.compile(r"^\s*-\s+([^:]+?)\s*:\s*(.*?)\s*$")
+
+
+class ConfigError(Exception):
+    """A clear, user-facing project-home configuration error."""
+
+
+def _table(data: dict, name: str) -> dict:
+    if name not in data:
+        return {}
+    value = data[name]
+    if not isinstance(value, dict):
+        raise ConfigError(f"config section [{name}] must be a table")
+    return value
+
+
+def _positive_int(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigError(f"{name} must be a positive integer")
+    return value
+
+
+def _positive_number(value: object, name: str) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ConfigError(f"{name} must be a positive number")
+    return value
+
+
+def _string(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{name} must be a string")
+    if "\n" in value or "\r" in value:
+        raise ConfigError(f"{name} must be a single line")
+    return value
+
+
+def load_config(home: Path) -> dict:
+    """Load project-home config and apply defaults."""
+    config_path = home / ".vibe" / "config.toml"
+    try:
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"cannot parse {config_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{config_path}: expected a TOML table")
+
+    worktree = _table(data, "worktree")
+    implement = _table(data, "implement")
+    webhook = _table(data, "webhook")
+    worktree_root = _string(
+        worktree.get("root", DEFAULT_WORKTREE_ROOT), "worktree.root"
+    ).strip()
+    if not worktree_root or Path(worktree_root).is_absolute() or ".." in Path(worktree_root).parts:
+        raise ConfigError("worktree.root must be a non-empty relative path inside the project home")
+    budget = _positive_int(
+        implement.get("default_max_parallel_agents", DEFAULT_MAX_PARALLEL_AGENTS),
+        "implement.default_max_parallel_agents",
+    )
+    url = _string(webhook.get("url", ""), "webhook.url")
+    token = _string(webhook.get("token", ""), "webhook.token")
+    timeout = _positive_number(
+        webhook.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
+        "webhook.timeout_seconds",
+    )
+    events_raw = webhook.get("enabled_events", list(KNOWN_EVENTS))
+    if not isinstance(events_raw, list) or any(
+        not isinstance(item, str) for item in events_raw
+    ):
+        raise ConfigError("webhook.enabled_events must be a list of event strings")
+    unknown = [item for item in events_raw if item not in KNOWN_EVENTS]
+    if unknown:
+        raise ConfigError(
+            "webhook.enabled_events contains unknown event(s): " + ", ".join(unknown)
+        )
+    events: list[str] = []
+    for item in events_raw:
+        if item not in events:
+            events.append(item)
+    return {
+        "worktree": {"root": worktree_root},
+        "implement": {"default_max_parallel_agents": budget},
+        "webhook": {
+            "url": url,
+            "token": token,
+            "timeout_seconds": timeout,
+            "enabled_events": events,
+        },
+    }
+
+
+def default_max_parallel_agents(home: Path) -> int:
+    return load_config(home)["implement"]["default_max_parallel_agents"]
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def validate_event(event: str) -> str:
+    if event not in KNOWN_EVENTS:
+        raise ConfigError(f"unknown webhook event {event!r}; known events: {', '.join(KNOWN_EVENTS)}")
+    return event
+
+
+def build_payload(event: str, context: dict) -> dict:
+    """Build a stable webhook payload without secrets or document bodies."""
+    validate_event(event)
+    pointers = context.get("pointers")
+    if not isinstance(pointers, dict):
+        pointers = {}
+    payload = {
+        "event_id": secrets.token_hex(16),
+        "event": event,
+        "occurred_at": utc_now_iso(),
+        "effort": context.get("effort"),
+        "change": context.get("change"),
+        "repo": context.get("repo"),
+        "stage": context.get("stage"),
+        "round": context.get("round"),
+        "pointers": dict(pointers),
+    }
+    for key in (
+        "from_stage",
+        "to_stage",
+        "head",
+        "pr",
+        "run",
+        "interruption_reason",
+    ):
+        value = context.get(key)
+        if value is not None and value != "":
+            payload[key] = value
+    return payload
+
+
+def _single_line(text: str, limit: int = 240) -> str:
+    cleaned = " ".join(str(text).split())
+    if len(cleaned) > limit:
+        return cleaned[: limit - 3] + "..."
+    return cleaned
+
+
+def deliver(home: Path, payload: dict) -> tuple[str, str]:
+    """POST one JSON payload, returning (status, detail) without raising."""
+    event = payload.get("event")
+    if not isinstance(event, str) or event not in KNOWN_EVENTS:
+        return ("failed", "payload has an unknown event")
+    try:
+        config = load_config(home)
+    except ConfigError as exc:
+        return ("failed", f"config error: {_single_line(str(exc))}")
+    webhook = config["webhook"]
+    if event not in webhook["enabled_events"]:
+        return ("disabled", "event not enabled")
+    url = webhook["url"].strip()
+    if not url:
+        return ("unconfigured", "webhook url is not configured")
+    token = webhook["token"]
+    timeout = webhook["timeout_seconds"]
+    try:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError):
+        return ("failed", "payload is not JSON serializable")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    last_detail = "request failed"
+    attempts_used = 0
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        attempts_used = attempt
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                code = getattr(response, "status", None) or response.getcode()
+                if isinstance(code, int) and 200 <= code < 300:
+                    return ("sent", f"HTTP {code}")
+                last_detail = f"HTTP {code}"
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            last_detail = f"HTTP {code}"
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if code < 500 and code != 429:
+                break
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, TimeoutError):
+                last_detail = f"timeout after {timeout}s"
+            else:
+                last_detail = f"network error ({type(reason).__name__})"
+        except TimeoutError:
+            last_detail = f"timeout after {timeout}s"
+        except Exception as exc:  # noqa: BLE001 - delivery must not raise
+            last_detail = f"request error ({type(exc).__name__})"
+        if attempt < MAX_ATTEMPTS:
+            time.sleep(RETRY_DELAY_SECONDS)
+    return ("failed", f"{last_detail} after {attempts_used} attempt(s)")
 
 
 def fail(message: str) -> NoReturn:
     raise SystemExit(f"vibe_state: {message}")
+
+
+class FrontmatterLoader(yaml.BaseLoader):
+    """Load frontmatter scalars as strings and reject duplicate keys."""
+
+    def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict[str, object]:
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.constructor.ConstructorError(
+                None, None, f"expected a mapping, got {node.id}", node.start_mark
+            )
+        mapping: dict[str, object] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, str):
+                raise yaml.constructor.ConstructorError(
+                    None, None, "frontmatter keys must be strings", key_node.start_mark
+                )
+            if key in mapping:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r}", key_node.start_mark
+                )
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def yaml_error_text(error: yaml.YAMLError) -> str:
+    problem = getattr(error, "problem", None) or str(error).strip().splitlines()[0]
+    mark = getattr(error, "problem_mark", None)
+    if mark is not None:
+        return f"{problem} (line {mark.line + 1}, column {mark.column + 1})"
+    return problem
+
+
+def yaml_scalar(value: str) -> str:
+    dumped = yaml.safe_dump(value, allow_unicode=True, width=1_000_000)
+    if dumped.endswith("\n...\n"):
+        dumped = dumped[:-5]
+    return dumped.rstrip("\n")
+
+
+def parse_frontmatter_block(block: str, label: str) -> dict[str, str]:
+    try:
+        data = yaml.load(block, Loader=FrontmatterLoader)
+    except yaml.YAMLError as error:
+        fail(f"{label}: invalid frontmatter: {yaml_error_text(error)}")
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        fail(f"{label}: frontmatter must be a mapping")
+    fields: dict[str, str] = {}
+    for key, value in data.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            fail(f"{label}: frontmatter field {key!r} must be a string")
+        fields[key] = value.strip()
+    return fields
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -71,11 +370,22 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
 
 
 def project_home() -> Path:
-    root = Path(git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
-    if root != Path.cwd().resolve():
-        fail("run from the project home root")
+    cwd = Path.cwd().resolve()
+    for candidate in (cwd, *cwd.parents):
+        if (candidate / ".vibe" / "config.toml").is_file():
+            root = candidate
+            break
+    else:
+        fail(
+            "cannot locate the project home: .vibe/config.toml not found in "
+            f"{cwd} or any parent directory"
+        )
     if not (root / REPOS_ROOT).is_dir() or not (root / CHANGES).is_dir():
-        fail(f"run from the project home root ({REPOS_ROOT}/ and {CHANGES}/ required)")
+        fail(f"invalid project home {root} ({REPOS_ROOT}/ and {CHANGES}/ required)")
+    os.chdir(root)
+    git_root = Path(git("rev-parse", "--show-toplevel").stdout.strip()).resolve()
+    if git_root != root:
+        fail(f"project home is not a Git repository root: {root}")
     return root
 
 
@@ -95,16 +405,160 @@ def state_path(home: Path, effort: str) -> Path:
     return home / STATE_ROOT / effort / "state.md"
 
 
-def lessons_path(home: Path, effort: str) -> Path:
-    return home / STATE_ROOT / effort / "lessons.json"
-
-
 def retro_path(home: Path, effort: str) -> Path:
     return home / STATE_ROOT / effort / "retro.json"
 
 
-def triage_record_path(home: Path, effort: str) -> Path:
-    return home / STATE_ROOT / effort / "triage-record.md"
+def candidates_path(home: Path, effort: str) -> Path:
+    return home / STATE_ROOT / effort / "candidates.md"
+
+
+def hooks_log_path(home: Path, effort: str) -> Path:
+    return home / STATE_ROOT / effort / "hooks.log"
+
+
+def normalize_positive_int(value: str, label: str) -> str:
+    text = str(value).strip()
+    if not ROUND_TEXT.fullmatch(text) or int(text) <= 0:
+        fail(f"{label} must be a positive integer, got {value!r}")
+    return str(int(text))
+
+
+def default_budget(home: Path) -> str:
+    try:
+        return str(default_max_parallel_agents(home))
+    except ConfigError as error:
+        fail(f"cannot read project home vibe config: {error}")
+
+
+def parse_pointer_entries(body: str) -> list[tuple[str, str]]:
+    block = section(body, "Pointers")
+    if block is None:
+        return []
+    entries: list[tuple[str, str]] = []
+    for raw_line in block.splitlines():
+        line = raw_line.rstrip()
+        if not line.strip() or line.strip() == "(none)":
+            continue
+        match = POINTER_LINE.match(line)
+        if match:
+            entries.append((match.group(1).strip(), match.group(2).strip()))
+    return entries
+
+
+def parse_pointers_dict(body: str) -> dict[str, str]:
+    return {key: value for key, value in parse_pointer_entries(body)}
+
+
+def history_entries(body: str) -> list[str]:
+    block = section(body, "History")
+    if block is None:
+        return []
+    return [line.rstrip() for line in block.splitlines() if line.strip()]
+
+
+def last_hook_log_line(home: Path, effort: str) -> str | None:
+    path = hooks_log_path(home, effort)
+    if not path.is_file():
+        return None
+    try:
+        lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        return None
+    return lines[-1] if lines else None
+
+
+def emit_webhook(
+    home: Path,
+    effort: str,
+    fields: dict[str, str],
+    body: str,
+    event: str,
+    from_stage: str,
+    to_stage: str,
+    interruption_reason: str | None,
+) -> None:
+    pointers = parse_pointers_dict(body)
+    lower_pointers = {key.lower(): value for key, value in pointers.items()}
+    context: dict[str, object] = {
+        "effort": effort,
+        "change": fields.get("change"),
+        "repo": home.name,
+        "stage": fields.get("stage"),
+        "round": fields.get("round"),
+        "pointers": pointers,
+        "from_stage": from_stage,
+        "to_stage": to_stage,
+    }
+    if interruption_reason:
+        context["interruption_reason"] = interruption_reason
+    for key in ("head", "pr", "run"):
+        if key in lower_pointers:
+            context[key] = lower_pointers[key]
+    payload = build_payload(event, context)
+    try:
+        status, detail = deliver(home, payload)
+    except Exception as error:  # noqa: BLE001 - state is already written
+        status, detail = "failed", f"delivery error ({type(error).__name__})"
+    detail_line = " ".join(str(detail).split())
+    timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    line = (
+        f"{timestamp} event={event} event_id={payload['event_id']} "
+        f"status={status} detail={detail_line}"
+    )
+    log_path = hooks_log_path(home, effort)
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+    except OSError as error:
+        print(f"warning: cannot write {log_path}: {error}", file=sys.stderr)
+    if status != "disabled":
+        print(
+            f"webhook: event={event} event_id={payload['event_id']} "
+            f"status={status} detail={detail_line}"
+        )
+
+
+def tickets_root(home: Path, change: str) -> Path:
+    return home / CHANGES / change / "tickets"
+
+
+def published_rounds(home: Path, change: str) -> list[int]:
+    root = tickets_root(home, change)
+    if not root.is_dir():
+        return []
+    rounds: set[int] = set()
+    for entry in root.iterdir():
+        match = ROUND_TICKET.match(entry.name)
+        if match and (entry.is_dir() or entry.is_file()):
+            rounds.add(int(match.group(1)))
+    return sorted(rounds)
+
+
+def normalize_round(value: str) -> str:
+    value = value.strip()
+    if not ROUND_TEXT.fullmatch(value):
+        fail(f"round must be a non-negative integer, got {value!r}")
+    return str(int(value))
+
+
+def validate_round_against_store(home: Path, change: str, round_text: str) -> None:
+    number = int(round_text)
+    rounds = published_rounds(home, change)
+    if rounds:
+        highest = max(rounds)
+        if number != highest:
+            fail(
+                f"round {number} does not match the ticket store: the highest published "
+                f"round coordination ticket is spec--implement-{highest} under "
+                f"{tickets_root(home, change)}"
+            )
+    elif number != 0:
+        fail(
+            f"round {number} is not valid before any round coordination ticket is published under "
+            f"{tickets_root(home, change)}; round must be 0"
+        )
 
 
 def active_changes(home: Path) -> list[str]:
@@ -143,34 +597,30 @@ def declared_dependencies(home: Path, change: str) -> tuple[list[str], list[str]
     if not path.is_file():
         return [], []
     text = path.read_text(encoding="utf-8")
-    dep_section = section(text, "Dependencies")
-    if dep_section is None:
-        return [], []
-    matches = DEPENDENCY_LINE.findall(dep_section)
-    if not matches:
-        return [], [
-            f"{change}: proposal.md '## Dependencies' needs a 'Change dependencies:' line (use 'none' when empty)"
-        ]
-    if len(matches) > 1:
-        return [], [f"{change}: proposal.md has more than one 'Change dependencies:' line"]
-    value = matches[0].strip()
-    if value.lower() == "none":
-        return [], []
-    if not value:
-        return [], [f"{change}: 'Change dependencies:' line is empty (use 'none')"]
-    names = [token.strip() for token in BACKTICK.findall(value)]
-    leftover = BACKTICK.sub("", value).replace(",", "").strip()
-    if leftover:
-        return [], [
-            f"{change}: unexpected text in 'Change dependencies:': {leftover!r}; use backticked change names separated by commas"
-        ]
-    if not names:
-        return [], [f"{change}: 'Change dependencies:' has no backticked change names"]
-    ordered: list[str] = []
-    for name in names:
-        if name not in ordered:
-            ordered.append(name)
-    return ordered, []
+    match = FRONTMATTER.match(text)
+    if match is None:
+        return [], [f"{change}: proposal.md needs frontmatter with blocked_by (use blocked_by: [])"]
+    try:
+        data = yaml.load(match.group(1), Loader=FrontmatterLoader)
+    except yaml.YAMLError as error:
+        return [], [f"{change}: proposal.md: invalid frontmatter: {yaml_error_text(error)}"]
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return [], [f"{change}: proposal.md: frontmatter must be a mapping"]
+    if "blocked_by" not in data:
+        return [], [f"{change}: proposal.md needs frontmatter field blocked_by (use blocked_by: [])"]
+    raw = data["blocked_by"]
+    if not isinstance(raw, list):
+        return [], [f"{change}: proposal.md: blocked_by must be a YAML list of change names"]
+    names: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not CHANGE_SLUG.fullmatch(item) or item == "archive":
+            return [], [f"{change}: proposal.md: invalid blocked_by change name {item!r}"]
+        names.append(item)
+    if len(set(names)) != len(names):
+        return [], [f"{change}: proposal.md: blocked_by contains a duplicate change name"]
+    return names, []
 
 
 def build_dependency_graph(home: Path) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str]]:
@@ -188,14 +638,14 @@ def build_dependency_graph(home: Path) -> tuple[dict[str, list[str]], dict[str, 
         blockers: list[str] = []
         for dep in deps:
             if dep == change:
-                errors.append(f"{change}: depends on itself")
+                errors.append(f"{change}: blocked_by includes itself")
                 broken.add(change)
             elif dep in active_set:
                 blockers.append(dep)
             elif dep in archived:
                 pass
             else:
-                errors.append(f"{change}: unknown change dependency {dep!r}")
+                errors.append(f"{change}: unknown blocked_by change {dep!r}")
                 broken.add(change)
         active_deps[change] = blockers
 
@@ -225,28 +675,41 @@ def parse_state(path: Path) -> dict[str, str]:
     match = FRONTMATTER.match(text)
     if match is None:
         fail(f"{path}: missing frontmatter")
-    fields: dict[str, str] = {}
-    for raw_line in match.group(1).splitlines():
-        if not raw_line.strip():
-            continue
-        if ":" not in raw_line:
-            fail(f"{path}: malformed frontmatter line {raw_line!r}")
-        key, value = raw_line.split(":", 1)
-        fields[key.strip()] = value.strip()
+    fields = parse_frontmatter_block(match.group(1), str(path))
     for required in ("change", "stage", "status", "updated_at", "next"):
         if required not in fields:
             fail(f"{path}: missing frontmatter field {required}")
     fields.setdefault("effort", path.parent.name)
     fields.setdefault("parent", "none")
-    fields["stage"] = LEGACY_STAGES.get(fields["stage"], fields["stage"])
+    original_stage = fields["stage"]
+    fields["stage"] = LEGACY_STAGES.get(original_stage, original_stage)
     if not CHANGE_NAME.match(fields["effort"]):
         fail(f"{path}: invalid effort id {fields['effort']!r}")
     if fields["stage"] not in STAGES:
-        fail(f"{path}: invalid stage {fields['stage']!r}")
+        fail(f"{path}: invalid stage {original_stage!r}")
     if fields["status"] not in STATUSES:
         fail(f"{path}: invalid status {fields['status']!r}")
     fields.setdefault("goal", "(none)")
     fields.setdefault("interruption", "none")
+    default_round = LEGACY_ROUNDS.get(original_stage, "0")
+    fields.setdefault("round", default_round)
+    if not ROUND_TEXT.fullmatch(fields["round"]):
+        fail(f"{path}: invalid round {fields['round']!r}")
+    fields["round"] = str(int(fields["round"]))
+    fields.setdefault(
+        "max_parallel_agents", str(DEFAULT_MAX_PARALLEL_AGENTS)
+    )
+    if not ROUND_TEXT.fullmatch(fields["max_parallel_agents"]) or int(
+        fields["max_parallel_agents"]
+    ) <= 0:
+        fail(f"{path}: invalid max_parallel_agents {fields['max_parallel_agents']!r}")
+    fields["max_parallel_agents"] = str(int(fields["max_parallel_agents"]))
+    fields.setdefault("waiting_event", "none")
+    fields.setdefault("waiting_reason", "none")
+    if fields["waiting_event"] not in WAITING_EVENTS:
+        fail(f"{path}: invalid waiting_event {fields['waiting_event']!r}")
+    if fields["waiting_event"] == "none":
+        fields["waiting_reason"] = "none"
     return fields
 
 
@@ -257,14 +720,28 @@ def write_state(path: Path, fields: dict[str, str], body: str) -> None:
         "parent",
         "goal",
         "stage",
+        "round",
         "status",
         "updated_at",
         "next",
         "interruption",
+        "max_parallel_agents",
+        "waiting_event",
+        "waiting_reason",
     )
+    defaults = {
+        "max_parallel_agents": str(DEFAULT_MAX_PARALLEL_AGENTS),
+        "waiting_event": "none",
+        "waiting_reason": "none",
+    }
+    free_text = {"goal", "next", "interruption", "waiting_reason"}
     lines = ["---"]
     for key in order:
-        lines.append(f"{key}: {fields.get(key, '(none)')}")
+        value = fields.get(key, defaults.get(key, "(none)"))
+        if "\n" in value or "\r" in value:
+            fail(f"{path}: state field {key} must be a single line")
+        rendered = yaml_scalar(value) if key in free_text else value
+        lines.append(f"{key}: {rendered}")
     lines.append("---")
     atomic_write(path, "\n".join(lines) + "\n" + body)
 
@@ -273,11 +750,7 @@ def split_state_text(text: str) -> tuple[dict[str, str], str]:
     match = FRONTMATTER.match(text)
     if match is None:
         fail("state file missing frontmatter")
-    fields: dict[str, str] = {}
-    for raw_line in match.group(1).splitlines():
-        if raw_line.strip() and ":" in raw_line:
-            key, value = raw_line.split(":", 1)
-            fields[key.strip()] = value.strip()
+    fields = parse_frontmatter_block(match.group(1), "state file")
     body = text[match.end() :]
     return fields, body
 
@@ -351,38 +824,57 @@ def generate_effort_id(home: Path, change: str) -> str:
     fail(f"could not allocate a unique effort id for {change}")
 
 
-def validate_transition(old: str, new: str) -> None:
+def validate_transition(
+    old: str, new: str, fields: dict[str, str], home: Path, change: str
+) -> None:
     if old == new:
         return
     if old in PRE_IMPLEMENT:
-        if new in PRE_IMPLEMENT:
-            return
-        if new == "implement" and old == "tickets":
+        if new == "implement":
             return
         fail(
-            f"cannot transition from {old} to {new}; enter implement only from tickets, and never return from implement to explore/propose/tickets"
+            f"cannot transition from change to {new}; formalize the change in the change stage, "
+            "then enter implement after explicit user approval"
         )
     if old == "implement":
-        if new == "rework":
-            return
-        fail(
-            f"cannot transition from implement to {new}; implement moves to rework at the first PR push (interrupt and resume implement instead)"
-        )
-    if old == "rework":
         if new == "integrating":
             return
+        if new == "change":
+            if fields.get("round") != "0":
+                fail(
+                    f"cannot return from implement to change at round {fields.get('round')}; "
+                    "return is allowed only in round 0 before the round 0 coordination ticket is published"
+                )
+            rounds = published_rounds(home, change)
+            if rounds:
+                fail(
+                    "cannot return from implement to change after a round coordination ticket is published "
+                    f"(spec--implement-{max(rounds)} exists); the implement lock applies and contract drift stays in implement"
+                )
+            return
         fail(
-            f"cannot transition from rework to {new}; rework closes to integrating at merge (interrupt and resume rework instead)"
+            f"cannot transition from implement to {new}; implement moves to integrating after the final round "
+            "closes (interrupt and resume implement instead; implement may return to change only in round 0 "
+            "before the round 0 coordination ticket is published)"
         )
     if old == "integrating":
         if new == "retro":
             return
-        fail(f"cannot transition from integrating to {new}; finish post-merge operations, spec-archive, and cleanup before retro")
+        fail(
+            f"cannot transition from integrating to {new}; finish post-merge operations, archive, and cleanup before retro"
+        )
     if old == "retro":
         if new == "done":
             return
         fail(f"cannot transition from retro to {new}; retro closes only to done")
     fail(f"cannot transition from done to {new}")
+
+
+def stage_display(fields: dict[str, str]) -> str:
+    label = f"stage={fields['stage']}"
+    if fields["stage"] == "implement":
+        label += f" round={fields['round']}"
+    return label
 
 
 def print_status(home: Path) -> int:
@@ -434,11 +926,20 @@ def print_status(home: Path) -> int:
     if tracked:
         for change, effort, fields in tracked:
             print(
-                f"  {change} [effort={effort}]: stage={fields['stage']} status={fields['status']} "
+                f"  {change} [effort={effort}]: {stage_display(fields)} status={fields['status']} "
+                f"budget={fields['max_parallel_agents']} "
                 f"updated={fields['updated_at']} next={fields['next']}"
             )
             if fields.get("interruption", "none") != "none":
                 print(f"    interruption: {fields['interruption']}")
+            if fields.get("waiting_event", "none") != "none":
+                print(
+                    f"    waiting_event: {fields['waiting_event']}; "
+                    f"waiting_reason: {fields['waiting_reason']}"
+                )
+            last_hook = last_hook_log_line(home, effort)
+            if last_hook:
+                print(f"    last webhook: {last_hook}")
     else:
         print("  (none)")
     print("frontier:")
@@ -467,13 +968,15 @@ def print_status(home: Path) -> int:
         if len(current) == 1:
             change, effort, fields = current[0]
             reference = STAGE_REFERENCE[fields["stage"]]
+            round_part = f", round={fields['round']}" if fields["stage"] == "implement" else ""
             print(
                 f"recommendation: continue {change} [effort={effort}] via {reference} "
-                f"(stage={fields['stage']}, status={fields['status']})"
+                f"(stage={fields['stage']}{round_part}, status={fields['status']})"
             )
         else:
             names = ", ".join(
-                f"{change} [effort={effort}] ({fields['stage']}/{fields['status']})"
+                f"{change} [effort={effort}] ({fields['stage']}"
+                f"{' round=' + fields['round'] if fields['stage'] == 'implement' else ''}/{fields['status']})"
                 for change, effort, fields in current
             )
             print(f"recommendation: choose a tracked change: {names}")
@@ -496,11 +999,15 @@ def cmd_init(args: argparse.Namespace) -> None:
     change = valid_change(args.change)
     change_dir = home / CHANGES / change
     if not change_dir.is_dir():
-        fail(f"change directory does not exist: {CHANGES / change}; create it through spec-explore/spec-propose first")
+        fail(
+            f"change directory does not exist: {CHANGES / change}; create it through the change stage "
+            "(spec-change scaffold) first"
+        )
     check = git("cat-file", "-e", f"HEAD:{(CHANGES / change).as_posix()}", check=False)
     if check.returncode != 0:
         fail(
-            f"change {change} is not committed in HEAD; finish and commit explore before tracking (unfinished explore is not recorded)"
+            f"change {change} is not committed in HEAD; commit the exploration gate through the change stage "
+            "before tracking (uncommitted exploration is not recorded)"
         )
     for effort_id, (_, fields) in tracked_states(home).items():
         if fields.get("change") == change:
@@ -512,46 +1019,76 @@ def cmd_init(args: argparse.Namespace) -> None:
     interruption = "none"
     if status == "interrupted":
         fail("initial status cannot be interrupted; use set to record an interruption")
+    round_text = normalize_round(args.round) if args.round is not None else "0"
+    if args.stage != "implement" and round_text != "0":
+        fail("--round is allowed only with --stage implement")
+    if args.stage == "implement":
+        validate_round_against_store(home, change, round_text)
     goal = args.goal.strip() if args.goal else "(none)"
     nxt = args.next.strip() if args.next else "(none)"
     today = date.today().isoformat()
     effort = generate_effort_id(home, change)
     path = state_path(home, effort)
+    budget = default_budget(home)
     fields = {
         "effort": effort,
         "change": change,
         "parent": parent,
         "goal": goal,
         "stage": args.stage,
+        "round": round_text,
         "status": status,
         "updated_at": today,
         "next": nxt,
         "interruption": interruption,
+        "max_parallel_agents": budget,
+        "waiting_event": "none",
+        "waiting_reason": "none",
     }
+    if args.stage == "implement":
+        init_line = f"- {today} init: stage={args.stage} round={round_text} status={status}\n"
+    else:
+        init_line = f"- {today} init: stage={args.stage} status={status}\n"
     body = (
-        f"\n## Pointers\n\n- triage_record: {(STATE_ROOT / effort / 'triage-record.md').as_posix()}\n\n"
-        f"## History\n\n- {today} init: stage={args.stage} status={status}\n"
+        f"\n## Pointers\n\n- candidates: {(STATE_ROOT / effort / 'candidates.md').as_posix()}\n\n"
+        f"## History\n\n{init_line}"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     write_state(path, fields, body)
-    print(f"initialized: change={change} effort={effort} stage={args.stage} status={status}")
+    print(
+        f"initialized: change={change} effort={effort} stage={args.stage}"
+        f"{' round=' + round_text if args.stage == 'implement' else ''} status={status} "
+        f"budget={budget}"
+    )
     print(f"state: {path}")
 
 
 def cmd_set(args: argparse.Namespace) -> None:
     home = project_home()
     effort, path, fields = resolve_target(home, args.change, args.effort)
-    _, body = split_state_text(path.read_text(encoding="utf-8"))
+    raw_fields, body = split_state_text(path.read_text(encoding="utf-8"))
+    legacy_budget_missing = "max_parallel_agents" not in raw_fields
 
+    old_stage = fields["stage"]
+    old_round = fields.get("round", "0")
+    old_waiting_event = fields.get("waiting_event", "none")
+    old_waiting_reason = fields.get("waiting_reason", "none")
+    old_max_parallel = fields.get(
+        "max_parallel_agents", str(DEFAULT_MAX_PARALLEL_AGENTS)
+    )
     new_stage = args.stage or fields["stage"]
     new_status = args.status or fields["status"]
     new_next = args.next if args.next is not None else fields["next"]
     new_interruption = fields.get("interruption", "none")
+    new_round = old_round
+    new_max_parallel = old_max_parallel
+    new_waiting_event = old_waiting_event
+    new_waiting_reason = old_waiting_reason
+    entering_implement = False
     notes: list[str] = []
 
-    if args.stage and args.stage != fields["stage"]:
-        old_stage = fields["stage"]
-        validate_transition(old_stage, args.stage)
+    if args.stage and args.stage != old_stage:
+        validate_transition(old_stage, args.stage, fields, home, fields["change"])
         if old_stage == "retro" and args.stage == "done":
             pending = pending_retro_candidates(home, effort)
             if pending:
@@ -570,9 +1107,35 @@ def cmd_set(args: argparse.Namespace) -> None:
                     "rerun with --confirm-transition after the user approves"
                 )
             notes.append(f"stage {old_stage} -> {args.stage} (user-approved)")
+        if args.stage == "implement":
+            entering_implement = True
+            new_round = "0"
+    if old_stage == "implement" and args.stage == "integrating":
+        check_leave_implement_gate(home, effort)
+
+    if args.round is not None:
+        if new_stage != "implement":
+            fail("--round is allowed only in the implement stage")
+        round_text = normalize_round(args.round)
+        validate_round_against_store(home, fields["change"], round_text)
+        new_round = round_text
+    elif entering_implement:
+        validate_round_against_store(home, fields["change"], new_round)
+    if new_round != old_round:
+        notes.append(f"round {old_round} -> {new_round}")
+
     if args.status and args.status != fields["status"]:
         notes.append(f"status {fields['status']} -> {args.status}")
 
+    if args.max_parallel_agents is not None:
+        budget = normalize_positive_int(
+            args.max_parallel_agents, "--max-parallel-agents"
+        )
+        new_max_parallel = budget
+        if budget != old_max_parallel:
+            notes.append(f"max_parallel_agents {old_max_parallel} -> {budget}")
+
+    interrupt_reason: str | None = None
     if args.interrupt is not None:
         text = args.interrupt.strip()
         if not text:
@@ -581,6 +1144,7 @@ def cmd_set(args: argparse.Namespace) -> None:
             fail("--interrupt requires status interrupted")
         new_status = "interrupted"
         new_interruption = text
+        interrupt_reason = text
         notes.append(f"interrupted: {text}")
 
     if new_status == "interrupted":
@@ -588,6 +1152,79 @@ def cmd_set(args: argparse.Namespace) -> None:
             fail("status interrupted requires --interrupt with a reason")
     else:
         new_interruption = "none"
+
+    if args.waiting_reason is not None and args.waiting_event is None:
+        fail("--waiting-reason requires --waiting-event")
+    if args.waiting_event is not None:
+        event_value = args.waiting_event.strip()
+        if event_value not in WAITING_EVENTS:
+            fail(
+                f"invalid waiting event {event_value!r}; use one of: "
+                f"{', '.join(WAITING_EVENTS)}"
+            )
+        if event_value == "none":
+            new_waiting_event = "none"
+            new_waiting_reason = "none"
+        else:
+            reason = (
+                args.waiting_reason.strip()
+                if args.waiting_reason is not None
+                else ""
+            )
+            if (not reason or reason == "none") and (
+                event_value == "implementation-interrupted" and interrupt_reason is not None
+            ):
+                reason = interrupt_reason
+            if not reason or reason == "none":
+                fail(
+                    f"--waiting-event {event_value} requires a non-empty --waiting-reason"
+                )
+            new_waiting_event = event_value
+            new_waiting_reason = reason
+    if interrupt_reason is not None:
+        if args.waiting_event is not None and args.waiting_event.strip() != "implementation-interrupted":
+            fail(
+                "--interrupt sets waiting event implementation-interrupted; "
+                "do not pass a different --waiting-event"
+            )
+        new_waiting_event = "implementation-interrupted"
+        new_waiting_reason = interrupt_reason
+    if (
+        new_status != "interrupted"
+        and new_waiting_event == "implementation-interrupted"
+        and args.waiting_event is None
+    ):
+        new_waiting_event = "none"
+        new_waiting_reason = "none"
+    if new_waiting_event == "none":
+        new_waiting_reason = "none"
+
+    waiting_changed = (
+        new_waiting_event != old_waiting_event
+        or new_waiting_reason != old_waiting_reason
+    )
+    if waiting_changed:
+        if new_waiting_event == "none":
+            notes.append("waiting cleared")
+        else:
+            notes.append(
+                f"waiting {old_waiting_event} -> {new_waiting_event}: "
+                f"{new_waiting_reason}"
+            )
+
+    needs_budget_config = (
+        entering_implement
+        and legacy_budget_missing
+        and args.max_parallel_agents is None
+    )
+    webhook_emit = waiting_changed and new_waiting_event != "none"
+    if needs_budget_config:
+        config_budget = default_budget(home)
+        new_max_parallel = config_budget
+        if config_budget != old_max_parallel:
+            notes.append(
+                f"max_parallel_agents {old_max_parallel} -> {config_budget}"
+            )
 
     if args.note:
         notes.append(args.note.strip())
@@ -600,10 +1237,14 @@ def cmd_set(args: argparse.Namespace) -> None:
         {
             "effort": effort,
             "stage": new_stage,
+            "round": new_round,
             "status": new_status,
             "updated_at": date.today().isoformat(),
             "next": new_next,
             "interruption": new_interruption,
+            "max_parallel_agents": new_max_parallel,
+            "waiting_event": new_waiting_event,
+            "waiting_reason": new_waiting_reason,
         }
     )
     if args.goal is not None:
@@ -614,11 +1255,26 @@ def cmd_set(args: argparse.Namespace) -> None:
         body = append_history(body, line)
     write_state(path, fields, body)
     print(
-        f"updated: {fields['change']} [effort={effort}] stage={new_stage} status={new_status} "
-        f"updated={fields['updated_at']}"
+        f"updated: {fields['change']} [effort={effort}] {stage_display(fields)} status={new_status} "
+        f"budget={new_max_parallel} updated={fields['updated_at']}"
     )
     if new_interruption != "none":
         print(f"interruption: {new_interruption}")
+    if new_waiting_event != "none":
+        print(f"waiting: event={new_waiting_event} reason={new_waiting_reason}")
+    if webhook_emit:
+        emit_webhook(
+            home=home,
+            effort=effort,
+            fields=fields,
+            body=body,
+            event=new_waiting_event,
+            from_stage=old_stage,
+            to_stage=new_stage,
+            interruption_reason=(
+                new_interruption if new_interruption != "none" else None
+            ),
+        )
 
 
 def apply_pointer_updates(body: str, updates: list[str]) -> str:
@@ -658,21 +1314,65 @@ def apply_pointer_updates(body: str, updates: list[str]) -> str:
     return body[:section_start] + new_block + body[end:]
 
 
-def validate_triage_summary(summary: str) -> str:
+def validate_candidate_id(value: str) -> str:
+    value = value.strip()
+    if not CANDIDATE_ID.fullmatch(value):
+        fail(f"candidate id must look like c1, c2, ...; got {value!r}")
+    return value
+
+
+def validate_candidate_summary(summary: str) -> str:
     summary = summary.strip()
     if not summary:
-        fail("triage summary must be non-empty")
-    if "\n" in summary or "\r" in summary or "|" in summary:
-        fail("triage summary must be one line without '|'")
-    if len(summary) > TRIAGE_SUMMARY_LIMIT:
-        fail(f"triage summary exceeds {TRIAGE_SUMMARY_LIMIT} characters")
+        fail("candidate summary must be non-empty")
+    if "\n" in summary or "\r" in summary:
+        fail("candidate summary must be one line")
+    if len(summary) > CANDIDATE_SUMMARY_LIMIT:
+        fail(f"candidate summary exceeds {CANDIDATE_SUMMARY_LIMIT} characters")
     return summary
 
 
-TriageRecord = dict[str, object]
+def validate_candidate_text(field: str, value: str) -> str:
+    value = value.strip()
+    if not value:
+        fail(f"candidate {field} must be non-empty (use 'none' when empty)")
+    if "\n" in value or "\r" in value:
+        fail(f"candidate {field} must be one line")
+    return value
 
 
-def validate_triage_graph(records: list[TriageRecord]) -> None:
+def validate_exit_text(value: str) -> str:
+    value = value.strip()
+    if not value:
+        fail("candidate exit must be non-empty (use 'none' when empty)")
+    if value == "none":
+        return value
+    if not any(pattern.fullmatch(value) for pattern in EXIT_PATTERNS):
+        fail(
+            "candidate exit must be none, ticket:<ticket-id>, issue:#<n>, "
+            "idea:<filename>, or out-of-scope:<path>"
+        )
+    return value
+
+
+def parse_blocked_by(value: str | None) -> list[str] | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value or value == "none":
+        return []
+    blockers = [item.strip() for item in value.split(",")]
+    if any(not CANDIDATE_ID.fullmatch(item) for item in blockers):
+        fail("--blocked-by expects comma-separated candidate IDs or 'none'")
+    if len(blockers) != len(set(blockers)):
+        fail("--blocked-by contains a duplicate candidate")
+    return blockers
+
+
+CandidateRecord = dict[str, object]
+
+
+def validate_candidate_graph(records: list[CandidateRecord]) -> None:
     by_id = {str(record["id"]): record for record in records}
     for record in records:
         candidate_id = str(record["id"])
@@ -696,7 +1396,7 @@ def validate_triage_graph(records: list[TriageRecord]) -> None:
         if candidate_id in visited:
             return
         if candidate_id in visiting:
-            fail(f"triage blocked_by cycle includes {candidate_id}")
+            fail(f"candidate blocked_by cycle includes {candidate_id}")
         visiting.add(candidate_id)
         blockers = by_id[candidate_id]["blocked_by"]
         assert isinstance(blockers, list)
@@ -710,61 +1410,112 @@ def validate_triage_graph(records: list[TriageRecord]) -> None:
             visit(str(record["id"]))
 
 
-def parse_triage_records(document: str) -> list[TriageRecord]:
-    triage_section = section(document, "Triage")
-    if triage_section is None:
+def make_candidate_record(fields: dict[str, str]) -> CandidateRecord:
+    candidate_id = validate_candidate_id(fields["id"])
+    disposition = fields["disposition"].strip()
+    if disposition not in CANDIDATE_DISPOSITIONS:
+        fail(f"{candidate_id}: invalid candidate disposition {disposition!r}")
+    category = fields["category"].strip()
+    if category not in CANDIDATE_CATEGORIES:
+        fail(f"{candidate_id}: invalid candidate category {category!r}")
+    summary = validate_candidate_summary(fields["summary"])
+    evidence = validate_candidate_text("evidence", fields["evidence"])
+    reason = validate_candidate_text("reason", fields["reason"])
+    impact = validate_candidate_text("impact", fields["impact"])
+    exit_text = validate_exit_text(fields["exit"])
+    blockers = parse_blocked_by(fields["blocked_by"])
+    assert blockers is not None
+    return {
+        "id": candidate_id,
+        "disposition": disposition,
+        "category": category,
+        "summary": summary,
+        "evidence": evidence,
+        "reason": reason,
+        "impact": impact,
+        "exit": exit_text,
+        "blocked_by": blockers,
+    }
+
+
+def parse_candidates(document: str) -> list[CandidateRecord]:
+    candidates_section = section(document, "Candidates")
+    if candidates_section is None:
         return []
-    records: list[TriageRecord] = []
-    seen_ids: set[str] = set()
-    seen_issues: set[int] = set()
-    for raw_line in triage_section.splitlines():
-        line = raw_line.strip()
-        if not line or line == "(none)":
+    records: list[CandidateRecord] = []
+    current_fields: dict[str, str] | None = None
+
+    def finish() -> None:
+        nonlocal current_fields
+        if current_fields is None:
+            return
+        missing = [field for field in CANDIDATE_FIELDS if field not in current_fields]
+        if missing:
+            fail(
+                f"malformed candidate record {current_fields.get('id', '(unknown)')!r}: "
+                f"missing {', '.join(missing)}"
+            )
+        records.append(make_candidate_record(current_fields))
+        current_fields = None
+
+    for raw_line in candidates_section.splitlines():
+        line = raw_line.rstrip("\r")
+        if not line.strip() or line.strip() == "(none)":
             continue
-        match = TRIAGE_RECORD.fullmatch(line)
-        if match is None:
-            fail(f"malformed Triage record {line!r}")
-        disposition, candidate_id, issue_text, blocked_text, raw_summary = match.groups()
-        summary = validate_triage_summary(raw_summary)
-        issue = None if issue_text == "none" else int(issue_text[1:])
-        blocked_by = [] if blocked_text == "none" else blocked_text.split(",")
+        if line.startswith("- "):
+            finish()
+            match = re.fullmatch(r"- id: (.+)", line)
+            if match is None:
+                fail(f"malformed candidate record line {line!r}")
+            current_fields = {"id": match.group(1).strip()}
+            continue
+        match = re.fullmatch(r"  ([a-z_]+): (.*)", line)
+        if match is None or current_fields is None:
+            fail(f"malformed candidate record line {line!r}")
+        key, value = match.groups()
+        if key not in CANDIDATE_FIELDS:
+            fail(f"malformed candidate record field {key!r}")
+        if key in current_fields:
+            fail(f"duplicate candidate field {key!r} in {current_fields.get('id')!r}")
+        last_index = max(CANDIDATE_FIELDS.index(existing) for existing in current_fields)
+        if CANDIDATE_FIELDS.index(key) <= last_index:
+            fail(f"candidate record fields are out of order in {current_fields.get('id')!r}")
+        current_fields[key] = value
+    finish()
+    seen_ids: set[str] = set()
+    for record in records:
+        candidate_id = str(record["id"])
         if candidate_id in seen_ids:
-            fail(f"duplicate triage candidate {candidate_id}")
+            fail(f"duplicate candidate id {candidate_id}")
         seen_ids.add(candidate_id)
-        if issue is not None:
-            if issue in seen_issues:
-                fail(f"duplicate triage issue #{issue}")
-            seen_issues.add(issue)
-        records.append(
-            {
-                "id": candidate_id,
-                "disposition": disposition,
-                "issue": issue,
-                "blocked_by": blocked_by,
-                "summary": summary,
-            }
-        )
-    validate_triage_graph(records)
+    validate_candidate_graph(records)
     return records
 
 
-def render_triage_record(record: TriageRecord) -> str:
-    issue = record["issue"]
-    issue_text = "none" if issue is None else f"#{issue}"
+def render_candidate(record: CandidateRecord) -> str:
     blockers = record["blocked_by"]
     assert isinstance(blockers, list)
-    blocked_text = ",".join(blockers) or "none"
-    return (
-        f"- {record['disposition']} | {record['id']} | {issue_text} | "
-        f"{blocked_text} | {record['summary']}"
+    blocked_text = ",".join(str(blocker) for blocker in blockers) or "none"
+    return "\n".join(
+        [
+            f"- id: {record['id']}",
+            f"  disposition: {record['disposition']}",
+            f"  category: {record['category']}",
+            f"  summary: {record['summary']}",
+            f"  evidence: {record['evidence']}",
+            f"  reason: {record['reason']}",
+            f"  impact: {record['impact']}",
+            f"  exit: {record['exit']}",
+            f"  blocked_by: {blocked_text}",
+        ]
     )
 
 
-def replace_triage_records(document: str, records: list[TriageRecord]) -> str:
-    validate_triage_graph(records)
-    lines = "\n".join(render_triage_record(record) for record in records) or "(none)"
-    block = f"## Triage\n\n{lines}\n"
-    marker = "## Triage"
+def replace_candidates(document: str, records: list[CandidateRecord]) -> str:
+    validate_candidate_graph(records)
+    blocks = "\n\n".join(render_candidate(record) for record in records) or "(none)"
+    block = f"## Candidates\n\n{blocks}\n"
+    marker = "## Candidates"
     start = document.find(marker)
     if start == -1:
         return document.rstrip() + "\n\n" + block
@@ -774,114 +1525,155 @@ def replace_triage_records(document: str, records: list[TriageRecord]) -> str:
     return document[:start] + block + document[end:]
 
 
-def apply_triage_intake(
+def apply_candidate_intake(
     document: str, requirements: list[str], issues: list[int]
-) -> tuple[str, list[TriageRecord]]:
+) -> tuple[str, list[CandidateRecord]]:
     if not requirements and not issues:
-        fail("triage-intake requires at least one --requirement or --issue")
-    summaries = [validate_triage_summary(summary) for summary in requirements]
+        fail("candidate-intake requires at least one --requirement or --issue")
+    summaries = [validate_candidate_summary(summary) for summary in requirements]
     if any(issue <= 0 for issue in issues):
         fail("--issue must be a positive issue number")
-    records = parse_triage_records(document)
+    records = parse_candidates(document)
     next_id = max((int(str(record["id"])[1:]) for record in records), default=0) + 1
-    accepted: list[TriageRecord] = []
+    accepted: list[CandidateRecord] = []
 
-    def append_candidate(issue: int | None, summary: str) -> None:
+    def append_candidate(summary: str, evidence: str, match_evidence: bool) -> None:
         nonlocal next_id
         for record in records:
-            if issue is not None and record["issue"] == issue:
+            if record["summary"] == summary:
                 accepted.append(record)
                 return
-            if issue is None and record["issue"] is None and record["summary"] == summary:
+            if match_evidence and record["evidence"] == evidence:
                 accepted.append(record)
                 return
-        record: TriageRecord = {
+        record: CandidateRecord = {
             "id": f"c{next_id}",
             "disposition": "pending",
-            "issue": issue,
-            "blocked_by": [],
+            "category": "none",
             "summary": summary,
+            "evidence": evidence,
+            "reason": "none",
+            "impact": "none",
+            "exit": "none",
+            "blocked_by": [],
         }
         next_id += 1
         records.append(record)
         accepted.append(record)
 
     for summary in summaries:
-        append_candidate(None, summary)
+        append_candidate(summary, "none", False)
     for issue in issues:
-        append_candidate(issue, f"Issue #{issue}")
-    return replace_triage_records(document, records), accepted
+        append_candidate(f"Issue #{issue}", f"#{issue}", True)
+    return replace_candidates(document, records), accepted
 
 
-def parse_blocked_by(value: str | None) -> list[str] | None:
-    if value is None:
-        return None
-    value = value.strip()
-    if not value or value == "none":
-        return []
-    blockers = [item.strip() for item in value.split(",")]
-    if any(not re.fullmatch(r"c[1-9][0-9]*", item) for item in blockers):
-        fail("--blocked-by expects comma-separated candidate IDs or 'none'")
-    if len(blockers) != len(set(blockers)):
-        fail("--blocked-by contains a duplicate candidate")
-    return blockers
-
-
-def apply_triage_decision(
+def apply_candidate_decision(
     document: str,
     candidate_id: str,
     creating: bool,
     disposition: str | None,
-    issue: int | None,
+    category: str | None,
     summary: str | None,
+    evidence: str | None,
+    reason: str | None,
+    impact: str | None,
+    exit_text: str | None,
     blocked_by: list[str] | None,
-) -> tuple[str, TriageRecord]:
+) -> tuple[str, CandidateRecord]:
     """Record a pending candidate's first outcome, or revise an already decided one."""
-    if disposition is not None and disposition not in TRIAGE_OUTCOMES:
-        fail(f"invalid triage disposition {disposition!r}")
-    if issue is not None and issue <= 0:
-        fail("--issue must be a positive issue number")
-    records = parse_triage_records(document)
-    by_id = {str(record["id"]): record for record in records}
-    record = by_id.get(candidate_id)
-    if record is None:
-        fail(f"unknown triage candidate {candidate_id!r}; register it with triage-intake first")
+    validate_candidate_id(candidate_id)
+    if disposition is not None and disposition not in CANDIDATE_OUTCOMES:
+        fail(f"invalid candidate disposition {disposition!r}")
+    if category is not None and category not in CANDIDATE_CATEGORIES:
+        fail(f"invalid candidate category {category!r}")
+    records = parse_candidates(document)
+    index = next(
+        (position for position, record in enumerate(records) if record["id"] == candidate_id),
+        None,
+    )
+    if index is None:
+        fail(f"unknown candidate {candidate_id!r}; register it with candidate-intake first")
+    record = records[index]
     is_pending = record["disposition"] == "pending"
     if creating and not is_pending:
         fail(
             f"{candidate_id} already has outcome {record['disposition']}; "
-            "use triage-update to revise it"
+            "use candidate-update to revise it"
         )
     if not creating and is_pending:
-        fail(f"{candidate_id} is still pending; use triage-record to record its first outcome")
+        fail(f"{candidate_id} is still pending; use candidate-record to record its first outcome")
     if creating and disposition is None:
-        fail("triage-record requires --disposition")
-    if not creating and disposition is None and issue is None and summary is None and blocked_by is None:
-        fail("triage-update requires at least one of --disposition, --issue, --blocked-by, --summary")
-    if issue is not None:
-        for other in records:
-            if other["id"] != candidate_id and other["issue"] == issue:
-                fail(f"triage issue #{issue} is already associated with {other['id']}")
-    resolved = disposition if disposition is not None else str(record["disposition"])
-    if resolved != "current" and blocked_by:
+        fail("candidate-record requires --disposition")
+    options = (
+        disposition,
+        category,
+        summary,
+        evidence,
+        reason,
+        impact,
+        exit_text,
+        blocked_by,
+    )
+    if not creating and all(option is None for option in options):
+        fail(
+            "candidate-update requires at least one of --disposition, --category, --summary, "
+            "--evidence, --reason, --impact, an exit option, or --blocked-by"
+        )
+    resolved_disposition = disposition if disposition is not None else str(record["disposition"])
+    if resolved_disposition != "current" and blocked_by:
         fail("blocked_by is meaningful only for current candidates")
-    if resolved == "current":
-        blockers = blocked_by if blocked_by is not None else record["blocked_by"]
+    if resolved_disposition == "current":
+        blockers = (
+            blocked_by
+            if blocked_by is not None
+            else list(record["blocked_by"])
+        )
     else:
         blockers = []
-    replacement: TriageRecord = {
+    replacement: CandidateRecord = {
         "id": candidate_id,
-        "disposition": resolved,
-        "issue": issue if issue is not None else record["issue"],
+        "disposition": resolved_disposition,
+        "category": (
+            category
+            if category is not None
+            else str(record["category"])
+        ),
+        "summary": (
+            validate_candidate_summary(summary)
+            if summary is not None
+            else str(record["summary"])
+        ),
+        "evidence": (
+            validate_candidate_text("evidence", evidence)
+            if evidence is not None
+            else str(record["evidence"])
+        ),
+        "reason": (
+            validate_candidate_text("reason", reason)
+            if reason is not None
+            else str(record["reason"])
+        ),
+        "impact": (
+            validate_candidate_text("impact", impact)
+            if impact is not None
+            else str(record["impact"])
+        ),
+        "exit": (
+            validate_exit_text(exit_text)
+            if exit_text is not None
+            else str(record["exit"])
+        ),
         "blocked_by": blockers,
-        "summary": validate_triage_summary(summary) if summary is not None else record["summary"],
     }
-    records[records.index(record)] = replacement
-    return replace_triage_records(document, records), replacement
+    records[index] = replacement
+    return replace_candidates(document, records), replacement
 
 
-def build_triage_export(records: list[TriageRecord], candidate_id: str | None = None) -> dict:
-    """Project the ledger as provider-neutral JSON for the repository blocker-sync script."""
+def build_candidate_export(
+    records: list[CandidateRecord], candidate_id: str | None = None
+) -> dict:
+    """Project the candidate registry as JSON, preserving record order."""
     by_id = {str(record["id"]): record for record in records}
     selected = records if candidate_id is None else [by_id[candidate_id]]
     candidates = []
@@ -892,12 +1684,13 @@ def build_triage_export(records: list[TriageRecord], candidate_id: str | None = 
             {
                 "id": record["id"],
                 "disposition": record["disposition"],
-                "issue": record["issue"],
+                "category": record["category"],
                 "summary": record["summary"],
+                "evidence": record["evidence"],
+                "reason": record["reason"],
+                "impact": record["impact"],
+                "exit": record["exit"],
                 "blocked_by": list(blockers),
-                "blockers": [
-                    {"id": blocker_id, "issue": by_id[blocker_id]["issue"]} for blocker_id in blockers
-                ],
             }
         )
     return {"candidates": candidates}
@@ -909,108 +1702,218 @@ def append_history(body: str, line: str) -> str:
     before, after = body.split("## History", 1)
     lines = [entry.rstrip() for entry in after.splitlines() if entry.strip()]
     lines.append(line.rstrip())
-    if len(lines) > HISTORY_LIMIT:
-        dropped = len(lines) - HISTORY_LIMIT
-        lines = lines[-HISTORY_LIMIT:]
-        lines.insert(0, f"- history trimmed: {dropped} older entry(ies) omitted")
     return before + "## History\n\n" + "\n".join(lines) + "\n"
 
 
-def read_triage_document(path: Path) -> str:
+def read_candidates_document(path: Path) -> str:
     if not path.exists():
-        return "# Triage record\n\n## Triage\n\n(none)\n"
+        return "# Candidate registry\n\n## Candidates\n\n(none)\n"
     return path.read_text(encoding="utf-8")
 
 
 @contextmanager
-def triage_lock(record_path: Path) -> Iterator[None]:
-    """Serialize ledger writers so parallel loops cannot allocate duplicate IDs or lose updates."""
+def candidate_lock(record_path: Path) -> Iterator[None]:
+    """Serialize registry writers so parallel loops cannot allocate duplicate IDs or lose updates."""
     record_path.parent.mkdir(parents=True, exist_ok=True)
-    with record_path.with_name(".triage-record.lock").open("a+", encoding="utf-8") as lock:
+    with record_path.with_name(".candidates.lock").open("a+", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def print_triage_decision(
-    change: str, effort: str, record: TriageRecord, record_path: Path
+def print_candidate_decision(
+    change: str, effort: str, record: CandidateRecord, record_path: Path
 ) -> None:
-    issue_text = "none" if record["issue"] is None else f"#{record['issue']}"
     blockers = record["blocked_by"]
     assert isinstance(blockers, list)
-    blocked_text = ",".join(blockers) or "none"
+    blocked_text = ",".join(str(blocker) for blocker in blockers) or "none"
     print(
-        f"triage: {change} [effort={effort}] {record['id']} "
-        f"{record['disposition']} issue={issue_text} blocked_by={blocked_text}"
+        f"candidate: {change} [effort={effort}] {record['id']} "
+        f"{record['disposition']} category={record['category']} "
+        f"exit={record['exit']} blocked_by={blocked_text}"
     )
-    print(f"triage record: {record_path}")
+    print(f"candidate registry: {record_path}")
 
 
-def cmd_triage_intake(args: argparse.Namespace) -> None:
+def check_leave_implement_gate(home: Path, effort: str) -> None:
+    records = parse_candidates(read_candidates_document(candidates_path(home, effort)))
+    pending = [str(r["id"]) for r in records if r["disposition"] == "pending"]
+    deferred = [
+        str(r["id"])
+        for r in records
+        if r["disposition"] == "deferred" and r["exit"] == "none"
+    ]
+    current = [
+        str(r["id"])
+        for r in records
+        if r["disposition"] == "current" and not str(r["exit"]).startswith("ticket:")
+    ]
+    problems: list[str] = []
+    if pending:
+        problems.append("pending candidates: " + ", ".join(pending))
+    if deferred:
+        problems.append("deferred candidates without an exit: " + ", ".join(deferred))
+    if current:
+        problems.append("current candidates without a ticket exit: " + ", ".join(current))
+    if problems:
+        fail(
+            "cannot leave implement to integrating until every candidate is disposed: "
+            + "; ".join(problems)
+            + " (dispose pending candidates, record an exit for every deferred candidate, "
+            "and record a ticket exit for every current candidate)"
+        )
+
+
+def cmd_candidate_intake(args: argparse.Namespace) -> None:
     home = project_home()
     effort, _, fields = resolve_target(home, args.change, args.effort)
-    if fields["stage"] != "rework":
-        fail("triage-intake is available only during the rework stage")
-    record_path = triage_record_path(home, effort)
-    with triage_lock(record_path):
-        document = read_triage_document(record_path)
-        document, records = apply_triage_intake(document, args.requirement or [], args.issue or [])
+    if fields["stage"] != "implement":
+        fail("candidate-intake is available only during the implement stage")
+    record_path = candidates_path(home, effort)
+    with candidate_lock(record_path):
+        document = read_candidates_document(record_path)
+        document, records = apply_candidate_intake(
+            document, args.requirement or [], args.issue or []
+        )
         atomic_write(record_path, document)
     for record in records:
-        issue_text = "none" if record["issue"] is None else f"#{record['issue']}"
-        print(f"triage intake: {record['id']} issue={issue_text} summary={record['summary']}")
-    print(f"triage record: {record_path}")
+        print(
+            f"candidate intake: {record['id']} evidence={record['evidence']} "
+            f"summary={record['summary']}"
+        )
+    print(f"candidate registry: {record_path}")
 
 
-def write_triage_decision(args: argparse.Namespace, creating: bool) -> None:
+def exit_from_args(args: argparse.Namespace) -> str | None:
+    chosen: list[str] = []
+    if args.exit_ticket is not None:
+        ticket = args.exit_ticket.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", ticket):
+            fail(f"--exit-ticket expects a ticket ID, got {ticket!r}")
+        chosen.append(f"ticket:{ticket}")
+    if args.exit_issue is not None:
+        if args.exit_issue <= 0:
+            fail("--exit-issue must be a positive issue number")
+        chosen.append(f"issue:#{args.exit_issue}")
+    if args.exit_idea is not None:
+        idea = args.exit_idea.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", idea):
+            fail(f"--exit-idea expects an idea filename/path, got {idea!r}")
+        chosen.append(f"idea:{idea}")
+    if args.exit_out_of_scope is not None:
+        out_of_scope = args.exit_out_of_scope.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", out_of_scope):
+            fail(f"--exit-out-of-scope expects a path, got {out_of_scope!r}")
+        chosen.append(f"out-of-scope:{out_of_scope}")
+    if len(chosen) > 1:
+        fail("specify at most one exit option")
+    return chosen[0] if chosen else None
+
+
+def write_candidate_decision(args: argparse.Namespace, creating: bool) -> None:
     home = project_home()
     effort, _, fields = resolve_target(home, args.change, args.effort)
-    command = "triage-record" if creating else "triage-update"
-    if fields["stage"] != "rework":
-        fail(f"{command} is available only during the rework stage")
-    record_path = triage_record_path(home, effort)
-    with triage_lock(record_path):
-        document = read_triage_document(record_path)
-        document, record = apply_triage_decision(
+    command = "candidate-record" if creating else "candidate-update"
+    if fields["stage"] != "implement":
+        fail(f"{command} is available only during the implement stage")
+    record_path = candidates_path(home, effort)
+    exit_text = exit_from_args(args)
+    with candidate_lock(record_path):
+        document = read_candidates_document(record_path)
+        document, record = apply_candidate_decision(
             document,
             args.candidate_id,
             creating,
             args.disposition,
-            args.issue,
+            args.category,
             args.summary,
+            args.evidence,
+            args.reason,
+            args.impact,
+            exit_text,
             parse_blocked_by(args.blocked_by),
         )
         atomic_write(record_path, document)
-    print_triage_decision(fields["change"], effort, record, record_path)
+    print_candidate_decision(fields["change"], effort, record, record_path)
 
 
-def cmd_triage_list(args: argparse.Namespace) -> None:
+def cmd_candidate_list(args: argparse.Namespace) -> None:
     home = project_home()
     effort, _, fields = resolve_target(home, args.change, args.effort)
-    records = parse_triage_records(read_triage_document(triage_record_path(home, effort)))
+    records = parse_candidates(read_candidates_document(candidates_path(home, effort)))
     if args.disposition:
         records = [record for record in records if record["disposition"] == args.disposition]
     if not records:
-        print(f"triage: {fields['change']} [none]")
+        print(f"candidates: {fields['change']} [none]")
         return
     for record in records:
-        print(render_triage_record(record))
+        blockers = record["blocked_by"]
+        assert isinstance(blockers, list)
+        blocked_text = ",".join(str(blocker) for blocker in blockers) or "none"
+        print(
+            f"{record['id']} | {record['disposition']} | category={record['category']} | "
+            f"exit={record['exit']} | blocked_by={blocked_text} | {record['summary']}"
+        )
 
 
-def cmd_triage_export(args: argparse.Namespace) -> None:
+def cmd_candidate_export(args: argparse.Namespace) -> None:
     home = project_home()
     effort, _, _ = resolve_target(home, args.change, args.effort)
-    records = parse_triage_records(read_triage_document(triage_record_path(home, effort)))
-    if args.candidate_id is not None and args.candidate_id not in {
-        str(record["id"]) for record in records
-    }:
-        fail(f"unknown triage candidate {args.candidate_id!r}")
-    print(json.dumps(build_triage_export(records, args.candidate_id), indent=2))
+    records = parse_candidates(read_candidates_document(candidates_path(home, effort)))
+    if args.candidate_id is not None:
+        validate_candidate_id(args.candidate_id)
+        if args.candidate_id not in {str(record["id"]) for record in records}:
+            fail(f"unknown candidate {args.candidate_id!r}")
+    print(json.dumps(build_candidate_export(records, args.candidate_id), indent=2))
+
+
+def print_state_projection(
+    home: Path, effort: str, fields: dict[str, str], body: str
+) -> None:
+    for key in (
+        "change",
+        "effort",
+        "parent",
+        "goal",
+        "stage",
+        "round",
+        "status",
+        "max_parallel_agents",
+        "updated_at",
+        "next",
+        "interruption",
+        "waiting_event",
+        "waiting_reason",
+    ):
+        print(f"{key}: {fields.get(key, '(none)')}")
+    entries = parse_pointer_entries(body)
+    if entries:
+        print("pointers:")
+        for key, value in entries:
+            print(f"  {key}: {value}")
+    else:
+        print("pointers: (none)")
+    history = history_entries(body)
+    if history:
+        recent = history[-SHOW_HISTORY_LIMIT:]
+        print(f"history (last {len(recent)} of {len(history)}):")
+        for entry in recent:
+            print(f"  {entry}")
+    else:
+        print("history: (none)")
+    last_hook = last_hook_log_line(home, effort)
+    if last_hook:
+        print(f"last webhook: {last_hook}")
 
 
 def cmd_show(args: argparse.Namespace) -> None:
     home = project_home()
-    _, path, _ = resolve_target(home, args.change, args.effort)
-    print(path.read_text(encoding="utf-8"), end="")
+    effort, path, fields = resolve_target(home, args.change, args.effort)
+    text = path.read_text(encoding="utf-8")
+    if args.full:
+        print(text, end="")
+        return
+    _, body = split_state_text(text)
+    print_state_projection(home, effort, fields, body)
 
 
 def cmd_list(args: argparse.Namespace) -> None:
@@ -1021,7 +1924,7 @@ def cmd_list(args: argparse.Namespace) -> None:
         return
     for effort, (_, fields) in states.items():
         print(
-            f"{fields['change']} [effort={effort}]: stage={fields['stage']} status={fields['status']} "
+            f"{fields['change']} [effort={effort}]: {stage_display(fields)} status={fields['status']} "
             f"updated={fields['updated_at']} next={fields['next']}"
         )
 
@@ -1052,22 +1955,13 @@ def cmd_prune(args: argparse.Namespace) -> None:
 def cmd_remove(args: argparse.Namespace) -> None:
     home = project_home()
     effort, _, fields = resolve_target(home, args.change, args.effort)
-    pending = pending_lessons(home, effort)
-    if not args.force:
-        if fields["stage"] != "done":
-            fail(
-                f"{fields['change']} [effort={effort}] is stage={fields['stage']} status={fields['status']}; "
-                "finish it or pass --force to discard local scheduling state"
-            )
-        if pending:
-            fail(
-                f"{fields['change']} [effort={effort}] still has {len(pending)} pending lesson(s); "
-                "resolve or hand them off before removing state (or --force)"
-            )
+    if not args.force and fields["stage"] != "done":
+        fail(
+            f"{fields['change']} [effort={effort}] is stage={fields['stage']} status={fields['status']}; "
+            "finish it or pass --force to discard local scheduling state"
+        )
     target = remove_state_dir(home, effort)
     print(f"removed: {fields['change']} [effort={effort}] ({target})")
-    if pending:
-        print(f"discarded pending lessons: {len(pending)}")
 
 
 def cmd_rename(args: argparse.Namespace) -> None:
@@ -1092,143 +1986,6 @@ def cmd_rename(args: argparse.Namespace) -> None:
     write_state(path, fields, body)
     print(f"renamed: change {old} -> {new} [effort={effort}]")
     print(f"state: {path}")
-
-
-def load_lessons(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        fail(f"cannot read {path}: {error}")
-    lessons = data.get("lessons") if isinstance(data, dict) else None
-    if not isinstance(lessons, list):
-        fail(f"{path}: expected a JSON object with a lessons list")
-    return lessons
-
-
-def save_lessons(path: Path, lessons: list[dict]) -> None:
-    atomic_write(path, json.dumps({"lessons": lessons}, ensure_ascii=False, indent=2) + "\n")
-
-
-def pending_lessons(home: Path, effort: str | None = None) -> list[tuple[str, dict]]:
-    root = home / STATE_ROOT
-    result: list[tuple[str, dict]] = []
-    if not root.is_dir():
-        return result
-    efforts = [effort] if effort else [p.name for p in sorted(root.iterdir()) if p.is_dir()]
-    for name in efforts:
-        for lesson in load_lessons(lessons_path(home, name)):
-            if lesson.get("status") == "pending":
-                result.append((name, lesson))
-    return result
-
-
-def cmd_lesson_add(args: argparse.Namespace) -> None:
-    home = project_home()
-    effort, _, fields = resolve_target(home, args.change, args.effort)
-    title = args.title.strip()
-    if not title:
-        fail("--title must not be empty")
-    occurrences: list[str] = []
-    for item in args.occurrence or []:
-        value = item.strip()
-        if not value:
-            fail("--occurrence must not be empty")
-        if value not in occurrences:
-            occurrences.append(value)
-    if len(occurrences) < 2:
-        fail("a lesson needs at least two distinct occurrence evidence pointers; a single occurrence stays a normal ticket/defect record")
-
-    path = lessons_path(home, effort)
-    lessons = load_lessons(path)
-    existing = next(
-        (lesson for lesson in lessons if lesson.get("status") == "pending" and lesson.get("title", "").lower() == title.lower()),
-        None,
-    )
-    today = date.today().isoformat()
-    if existing is not None:
-        before = set(existing.get("occurrences", []))
-        added = [item for item in occurrences if item not in before]
-        if not added:
-            fail(f"pending lesson {existing['id']} already has all of these occurrences")
-        existing.setdefault("occurrences", []).extend(added)
-        save_lessons(path, lessons)
-        print(f"lesson: {fields['change']} [effort={effort}] #{existing['id']} updated ({len(existing['occurrences'])} occurrence(s))")
-        return
-
-    if len(pending_lessons(home, effort)) >= LESSON_LIMIT_EFFORT:
-        fail(
-            f"{fields['change']} [effort={effort}] already has {LESSON_LIMIT_EFFORT} pending lessons; "
-            "triage one before adding another"
-        )
-    if len(pending_lessons(home)) >= LESSON_LIMIT_TOTAL:
-        fail(f"global pending lessons reached {LESSON_LIMIT_TOTAL}; triage before adding another")
-    next_id = max((int(lesson.get("id", 0)) for lesson in lessons), default=0) + 1
-    lessons.append(
-        {
-            "id": next_id,
-            "title": title,
-            "candidate": args.candidate,
-            "occurrences": occurrences,
-            "status": "pending",
-            "resolution": None,
-            "created_at": today,
-        }
-    )
-    save_lessons(path, lessons)
-    print(f"lesson: {fields['change']} [effort={effort}] #{next_id} recorded ({len(occurrences)} occurrences, candidate={args.candidate})")
-
-
-def cmd_lesson_list(args: argparse.Namespace) -> None:
-    home = project_home()
-    if args.change or args.effort:
-        effort, _, fields = resolve_target(home, args.change, args.effort)
-        entries = [(effort, fields["change"])]
-    else:
-        entries = [
-            (effort, fields["change"])
-            for effort, (_, fields) in tracked_states(home).items()
-        ]
-    found = False
-    for effort, change in entries:
-        lessons = load_lessons(lessons_path(home, effort))
-        for lesson in lessons:
-            if args.status and lesson.get("status") != args.status:
-                continue
-            found = True
-            print(
-                f"{change} [effort={effort}] #{lesson.get('id')} [{lesson.get('status')}] {lesson.get('title')} "
-                f"candidate={lesson.get('candidate')} occurrences={len(lesson.get('occurrences', []))}"
-            )
-            if lesson.get("resolution"):
-                print(f"  resolution: {lesson.get('resolution')}")
-    if not found:
-        print("no lessons")
-
-
-def cmd_lesson_resolve(args: argparse.Namespace) -> None:
-    home = project_home()
-    effort, _, fields = resolve_target(home, args.change, args.effort)
-    path = lessons_path(home, effort)
-    lessons = load_lessons(path)
-    lesson = next((item for item in lessons if item.get("id") == args.id), None)
-    if lesson is None:
-        fail(f"{fields['change']} [effort={effort}] has no lesson #{args.id}")
-    # handed-off is a legal source too: the fix PR merged (-> encoded) or was
-    # rejected (-> dismissed) closes out a handed-off lesson.
-    if lesson.get("status") not in ("pending", "handed-off"):
-        fail(f"lesson #{args.id} is already {lesson.get('status')}")
-    if lesson.get("status") == "handed-off" and args.status == "handed-off":
-        fail(f"lesson #{args.id} is already handed-off; resolve to encoded or dismissed")
-    resolution = args.resolution.strip()
-    if not resolution:
-        fail("--resolution must not be empty")
-    lesson["status"] = args.status
-    lesson["resolution"] = resolution
-    lesson["resolved_at"] = date.today().isoformat()
-    save_lessons(path, lessons)
-    print(f"lesson: {fields['change']} [effort={effort}] #{args.id} {args.status}: {resolution}")
 
 
 RETRO_DESTINATIONS = ("repo-verifier", "project-docs", "skill-maintenance")
@@ -1349,6 +2106,67 @@ def cmd_retro_resolve(args: argparse.Namespace) -> None:
     print(f"retro: {fields['change']} [effort={effort}] #{args.id} {args.status}: {resolution}")
 
 
+def cmd_doctor(args: argparse.Namespace) -> None:
+    home = project_home()
+    try:
+        config = load_config(home)
+    except ConfigError as error:
+        fail(str(error))
+    webhook = config["webhook"]
+    print(f"project home: {home}")
+    print(f"config: {home / '.vibe' / 'config.toml'}")
+    print(f"worktree root: {config['worktree']['root']}")
+    print(f"default_max_parallel_agents: {config['implement']['default_max_parallel_agents']}")
+    print(f"webhook url: {'configured' if webhook['url'].strip() else 'not configured'}")
+    print(f"webhook token: {'configured' if webhook['token'] else 'not configured'}")
+    print(f"webhook timeout_seconds: {webhook['timeout_seconds']}")
+    print(f"webhook enabled_events: {', '.join(webhook['enabled_events']) or '(none)'}")
+
+
+def cmd_webhook(args: argparse.Namespace) -> None:
+    home = project_home()
+    pointers: dict[str, str] = {}
+    for item in args.pointer or []:
+        if "=" not in item:
+            fail(f"--pointer expects key=value, got {item!r}")
+        key, value = (part.strip() for part in item.split("=", 1))
+        if not key or not value:
+            fail(f"--pointer expects non-empty key and value, got {item!r}")
+        pointers[key] = value
+    context = {
+        "effort": args.effort,
+        "change": args.change,
+        "repo": home.name,
+        "stage": args.stage,
+        "round": args.round,
+        "pointers": pointers,
+        "from_stage": args.from_stage,
+        "to_stage": args.to_stage,
+        "interruption_reason": args.interruption_reason,
+        "head": args.head,
+        "pr": args.pr,
+        "run": args.run,
+    }
+    try:
+        payload = build_payload(args.event, context)
+        if args.dry_run:
+            config = load_config(home)
+            result = {
+                "enabled": args.event in config["webhook"]["enabled_events"],
+                "url_configured": bool(config["webhook"]["url"].strip()),
+                "payload": payload,
+            }
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return
+        status, detail = deliver(home, payload)
+    except ConfigError as error:
+        fail(str(error))
+    print(
+        f"webhook: event={args.event} event_id={payload['event_id']} "
+        f"status={status} detail={detail}"
+    )
+
+
 def add_target_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--change", help="current change name; resolves the effort tracking it")
     parser.add_argument("--effort", help="immutable effort id; optional alternative to --change")
@@ -1356,10 +2174,23 @@ def add_target_args(parser: argparse.ArgumentParser) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Track vibe-mode effort state, dependency frontier, and bounded lessons in the project home progress area.",
+        description=(
+            "Track vibe-mode effort state, implement-stage rounds, candidate registry, "
+            "dependency frontier, webhook events, and retro candidates in the "
+            "project home progress area."
+        ),
         epilog=(
+            "Project home is discovered upward from .vibe/config.toml; project paths resolve "
+            "from its directory. "
             "State is stored under <project-home>/progress/vibe/<effort-id>/; "
-            "commands resolve an effort from its current change name, and creating an effort requires explicit authorization. "
+            "stages are change, implement, integrating, retro, and done. "
+            "The change stage writes max_parallel_agents from the project home's local "
+            ".vibe/config.toml; init and set read the default budget from it. "
+            "Waiting events are user-decision-required, round-ready-for-review, "
+            "implementation-interrupted, and post-merge-attention-required; webhook delivery "
+            "is logged to progress/vibe/<effort>/hooks.log. "
+            "show prints a recovery projection by default; use show --full for the raw state.md. "
+            "Commands resolve an effort from its current change name, and creating an effort requires explicit authorization. "
             "Use prune for done states or remove --change <change>."
         ),
     )
@@ -1368,33 +2199,86 @@ def main() -> None:
     sub.add_parser("status", help="show tracked efforts, dependency frontier, blocked changes, and recommendation")
     sub.add_parser("list", help="list tracked effort states")
     sub.add_parser("prune", help="remove state directories whose stage is done")
+    sub.add_parser("doctor", help="show effective project-home config with webhook secrets masked")
+
+    webhook = sub.add_parser("webhook", help="build or deliver one webhook event payload")
+    webhook.add_argument("--event", required=True, choices=KNOWN_EVENTS)
+    webhook.add_argument("--dry-run", action="store_true", help="print the payload without network access")
+    webhook.add_argument("--effort")
+    webhook.add_argument("--change")
+    webhook.add_argument("--stage")
+    webhook.add_argument("--round")
+    webhook.add_argument("--from-stage", dest="from_stage")
+    webhook.add_argument("--to-stage", dest="to_stage")
+    webhook.add_argument("--interruption-reason", dest="interruption_reason")
+    webhook.add_argument("--head")
+    webhook.add_argument("--pr")
+    webhook.add_argument("--run")
+    webhook.add_argument("--pointer", action="append", metavar="KEY=VALUE", help="recovery pointer; repeatable")
 
     remove = sub.add_parser("remove", help="remove one local state directory")
     add_target_args(remove)
-    remove.add_argument("--force", action="store_true", help="discard non-done state or pending lessons")
+    remove.add_argument("--force", action="store_true", help="discard non-done state")
 
     rename = sub.add_parser("rename", help="update a tracked change pointer after its directory is renamed")
     rename.add_argument("--old", required=True, help="current tracked change name")
     rename.add_argument("--new", required=True, help="new change directory name")
 
-    show = sub.add_parser("show", help="print one tracked effort state")
+    show = sub.add_parser(
+        "show",
+        help="print one tracked effort recovery projection (or the raw state.md with --full)",
+    )
     add_target_args(show)
+    show.add_argument(
+        "--full",
+        action="store_true",
+        help="print the raw state.md unchanged, including full history",
+    )
 
     init = sub.add_parser("init", help="initialize tracking for a committed change")
     init.add_argument("--change", required=True)
     init.add_argument("--stage", required=True, choices=STAGES)
+    init.add_argument("--round", metavar="N", help="initial round for stage implement (default 0)")
     init.add_argument("--status", default="active", choices=STATUSES)
     init.add_argument("--goal")
     init.add_argument("--next")
     init.add_argument("--parent", help="parent change name or effort id for a split successor")
 
-    update = sub.add_parser("set", help="update stage, status, next action, interruption, or pointers")
+    update = sub.add_parser(
+        "set",
+        help=(
+            "update stage, round, status, concurrency budget, waiting event, next action, "
+            "interruption, or pointers"
+        ),
+    )
     add_target_args(update)
     update.add_argument("--stage", choices=STAGES)
+    update.add_argument(
+        "--round",
+        metavar="N",
+        help="implement-stage round number; validated against published spec--implement-<N> tickets",
+    )
     update.add_argument("--status", choices=STATUSES)
     update.add_argument("--next")
     update.add_argument("--goal")
-    update.add_argument("--interrupt", help="reason for an implement interruption; implies status interrupted")
+    update.add_argument(
+        "--max-parallel-agents",
+        metavar="N",
+        help="effective concurrency budget for this effort (positive integer; allowed in any stage)",
+    )
+    update.add_argument(
+        "--waiting-event",
+        choices=WAITING_EVENTS,
+        help=(
+            "structured event awaiting user attention; 'none' clears the waiting reason "
+            "and emits a webhook for other non-none values"
+        ),
+    )
+    update.add_argument(
+        "--waiting-reason",
+        help="non-empty reason required when --waiting-event is not none",
+    )
+    update.add_argument("--interrupt", help="reason for an interruption; implies status interrupted")
     update.add_argument("--pointer", action="append", help="key=value pointer update; repeatable")
     update.add_argument("--note", help="history note")
     update.add_argument(
@@ -1408,66 +2292,54 @@ def main() -> None:
         help="explicitly confirm closing a completed retrospective workflow to done",
     )
 
-    triage_intake = sub.add_parser(
-        "triage-intake", help="batch-register pending requirements and existing triage issues"
+    candidate_intake = sub.add_parser(
+        "candidate-intake", help="register pending user requirements and existing issues as candidates"
     )
-    add_target_args(triage_intake)
-    triage_intake.add_argument(
-        "--requirement", action="append", help="one-sentence unfiled requirement; repeatable"
+    add_target_args(candidate_intake)
+    candidate_intake.add_argument(
+        "--requirement", action="append", help="one-line requirement or feedback summary; repeatable"
     )
-    triage_intake.add_argument(
-        "--issue", action="append", type=int, help="existing triage issue number; repeatable"
-    )
-
-    triage_record = sub.add_parser(
-        "triage-record", help="record a pending candidate's first triage outcome"
-    )
-    add_target_args(triage_record)
-    triage_record.add_argument("--id", dest="candidate_id", required=True, help="candidate ID from triage-intake")
-    triage_record.add_argument("--disposition", required=True, choices=TRIAGE_OUTCOMES)
-    triage_record.add_argument("--issue", type=int, help="optional issue link, added now or later")
-    triage_record.add_argument("--summary", help="refined one-sentence candidate summary")
-    triage_record.add_argument(
-        "--blocked-by", help="comma-separated current candidate IDs, or 'none'"
+    candidate_intake.add_argument(
+        "--issue", action="append", type=int, help="existing Gitea issue number; repeatable"
     )
 
-    triage_update = sub.add_parser(
-        "triage-update", help="revise a decided candidate's issue, blockers, summary, or disposition"
+    def add_candidate_decision_args(parser: argparse.ArgumentParser, creating: bool) -> None:
+        add_target_args(parser)
+        parser.add_argument("--id", dest="candidate_id", required=True, help="candidate ID from candidate-intake")
+        if creating:
+            parser.add_argument("--disposition", required=True, choices=CANDIDATE_OUTCOMES)
+        else:
+            parser.add_argument("--disposition", choices=CANDIDATE_OUTCOMES)
+        parser.add_argument("--category", choices=CANDIDATE_CATEGORIES)
+        parser.add_argument("--summary", help="refined one-line candidate summary")
+        parser.add_argument("--evidence", help="evidence pointer or 'none'")
+        parser.add_argument("--reason", help="reason for not doing it now, or 'none'")
+        parser.add_argument("--impact", help="impact or future consequence, or 'none'")
+        parser.add_argument("--exit-ticket", help="ticket ID receiving this candidate")
+        parser.add_argument("--exit-issue", type=int, help="Gitea issue number receiving this candidate")
+        parser.add_argument("--exit-idea", help="idea filename receiving this candidate")
+        parser.add_argument("--exit-out-of-scope", help="out-of-scope path receiving this candidate")
+        parser.add_argument("--blocked-by", help="comma-separated current candidate IDs, or 'none'")
+
+    candidate_record = sub.add_parser(
+        "candidate-record", help="record a pending candidate's first disposition"
     )
-    add_target_args(triage_update)
-    triage_update.add_argument("--id", dest="candidate_id", required=True, help="candidate ID from triage-intake")
-    triage_update.add_argument("--disposition", choices=TRIAGE_OUTCOMES)
-    triage_update.add_argument("--issue", type=int, help="issue link to add or replace")
-    triage_update.add_argument("--summary", help="refined one-sentence candidate summary")
-    triage_update.add_argument(
-        "--blocked-by", help="comma-separated current candidate IDs, or 'none'"
+    add_candidate_decision_args(candidate_record, creating=True)
+
+    candidate_update = sub.add_parser(
+        "candidate-update", help="revise a decided candidate's disposition, fields, exit, or blockers"
     )
+    add_candidate_decision_args(candidate_update, creating=False)
 
-    triage_list = sub.add_parser("triage-list", help="list triage candidates in triage-record.md")
-    add_target_args(triage_list)
-    triage_list.add_argument("--disposition", choices=TRIAGE_STATUSES)
+    candidate_list = sub.add_parser("candidate-list", help="list candidates in candidates.md")
+    add_target_args(candidate_list)
+    candidate_list.add_argument("--disposition", choices=CANDIDATE_DISPOSITIONS)
 
-    triage_export = sub.add_parser(
-        "triage-export", help="print the ledger as a provider-neutral JSON export"
+    candidate_export = sub.add_parser(
+        "candidate-export", help="print the candidate registry as JSON"
     )
-    add_target_args(triage_export)
-    triage_export.add_argument("--id", dest="candidate_id", help="restrict the export to one candidate")
-
-    lesson_add = sub.add_parser("lesson-add", help="record a qualified lesson (>=2 distinct occurrences)")
-    add_target_args(lesson_add)
-    lesson_add.add_argument("--title", required=True)
-    lesson_add.add_argument("--candidate", required=True, choices=("guard", "rule"))
-    lesson_add.add_argument("--occurrence", action="append", help="evidence pointer; repeat at least twice")
-
-    lesson_list = sub.add_parser("lesson-list", help="list lessons")
-    add_target_args(lesson_list)
-    lesson_list.add_argument("--status", choices=("pending", "encoded", "dismissed", "handed-off"))
-
-    lesson_resolve = sub.add_parser("lesson-resolve", help="resolve a pending lesson")
-    add_target_args(lesson_resolve)
-    lesson_resolve.add_argument("--id", type=int, required=True)
-    lesson_resolve.add_argument("--status", required=True, choices=("encoded", "dismissed", "handed-off"))
-    lesson_resolve.add_argument("--resolution", required=True)
+    add_target_args(candidate_export)
+    candidate_export.add_argument("--id", dest="candidate_id", help="restrict the export to one candidate")
 
     retro_add = sub.add_parser("retro-add", help="record a retro candidate during the retro stage")
     add_target_args(retro_add)
@@ -1492,6 +2364,10 @@ def main() -> None:
         cmd_list(args)
     elif args.command == "prune":
         cmd_prune(args)
+    elif args.command == "doctor":
+        cmd_doctor(args)
+    elif args.command == "webhook":
+        cmd_webhook(args)
     elif args.command == "remove":
         cmd_remove(args)
     elif args.command == "rename":
@@ -1502,22 +2378,16 @@ def main() -> None:
         cmd_init(args)
     elif args.command == "set":
         cmd_set(args)
-    elif args.command == "triage-intake":
-        cmd_triage_intake(args)
-    elif args.command == "triage-record":
-        write_triage_decision(args, creating=True)
-    elif args.command == "triage-update":
-        write_triage_decision(args, creating=False)
-    elif args.command == "triage-list":
-        cmd_triage_list(args)
-    elif args.command == "triage-export":
-        cmd_triage_export(args)
-    elif args.command == "lesson-add":
-        cmd_lesson_add(args)
-    elif args.command == "lesson-list":
-        cmd_lesson_list(args)
-    elif args.command == "lesson-resolve":
-        cmd_lesson_resolve(args)
+    elif args.command == "candidate-intake":
+        cmd_candidate_intake(args)
+    elif args.command == "candidate-record":
+        write_candidate_decision(args, creating=True)
+    elif args.command == "candidate-update":
+        write_candidate_decision(args, creating=False)
+    elif args.command == "candidate-list":
+        cmd_candidate_list(args)
+    elif args.command == "candidate-export":
+        cmd_candidate_export(args)
     elif args.command == "retro-add":
         cmd_retro_add(args)
     elif args.command == "retro-list":

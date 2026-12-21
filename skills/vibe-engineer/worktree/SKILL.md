@@ -9,17 +9,12 @@ Use worktrunk (`wt`) for linked worktrees and branches. Never use `wt merge`, an
 
 ## Layout
 
-Worktrees live under project home:
+Repository checkouts live under `repos/<pair-name>/`. Linked worktree locations are owned by worktrunk (`wt`) and discovered with `wt list`; do not assume or hardcode a worktree directory. The project-home `.vibe/config.toml` records the expected worktree root (`[worktree] root`).
 
-```text
-repos/<pair-name>/                      # repository checkout
-worktrees/<pair-name>--<branch-sanitized>
-```
-
-- The prefix `<pair-name>--` identifies the paired checkout under `repos/`.
-- Directory names are derived from the pair name and branch; `/` in the branch becomes `-`.
-- Keep worktrees under `worktrees/`; never place them in `/tmp` or ad hoc paths.
-- `wt list` discovers existing worktrees.
+- Install worktrunk if `wt` is missing (for example `cargo install worktrunk`).
+- Configure `worktree-path` in `~/.config/worktrunk/config.toml` (or its `[projects."<id>"]` entry) so it targets the project's `[worktree] root`; worktrunk ignores `worktree-path` in repo `.config/wt.toml`.
+- `wt list` discovers existing worktrees and their paths.
+- Create worktrees with `wt`; never place them in `/tmp` or ad hoc paths.
 
 ## Operations
 

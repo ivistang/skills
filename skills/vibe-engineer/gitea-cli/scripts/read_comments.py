@@ -7,14 +7,19 @@ import subprocess
 import sys
 from typing import NoReturn
 
+REPO_OVERRIDE: str | None = None
+
 
 def fail(message: str) -> NoReturn:
     raise SystemExit(f"read_comments: {message}")
 
 
 def run_tea(args: list[str]) -> subprocess.CompletedProcess[str]:
+    command = ["tea", *args]
+    if REPO_OVERRIDE:
+        command += ["--repo", REPO_OVERRIDE]
     try:
-        return subprocess.run(["tea", *args], capture_output=True, text=True)
+        return subprocess.run(command, capture_output=True, text=True)
     except FileNotFoundError:
         fail("tea CLI not found on PATH")
 
@@ -44,7 +49,13 @@ def main() -> None:
     parser.add_argument("number", type=int, help="issue number")
     parser.add_argument("--id", type=int, help="print only the comment with this id")
     parser.add_argument("--body-only", action="store_true", help="print bodies only, for piping")
+    parser.add_argument(
+        "--repo",
+        help="Gitea repository slug or local repository path passed to tea; default infers from the current Git remote",
+    )
     args = parser.parse_args()
+    global REPO_OVERRIDE
+    REPO_OVERRIDE = args.repo
     if args.number < 1:
         fail("issue number must be positive")
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 CHECKBOX = re.compile(r"^(\s*)- \[ \]", re.MULTILINE)
+REPO_OVERRIDE: str | None = None
 
 
 def fail(message: str) -> NoReturn:
@@ -16,8 +17,11 @@ def fail(message: str) -> NoReturn:
 
 
 def run_tea(args: list[str]) -> subprocess.CompletedProcess[str]:
+    command = ["tea", *args]
+    if REPO_OVERRIDE:
+        command += ["--repo", REPO_OVERRIDE]
     try:
-        return subprocess.run(["tea", *args], capture_output=True, text=True)
+        return subprocess.run(command, capture_output=True, text=True)
     except FileNotFoundError:
         fail("tea CLI not found on PATH")
 
@@ -56,7 +60,13 @@ def main() -> None:
     comment_source = parser.add_mutually_exclusive_group(required=True)
     comment_source.add_argument("-c", "--comment", help="closing comment body")
     comment_source.add_argument("--comment-file", help="file holding the closing comment")
+    parser.add_argument(
+        "--repo",
+        help="Gitea repository slug or local repository path passed to tea; default infers from the current Git remote",
+    )
     args = parser.parse_args()
+    global REPO_OVERRIDE
+    REPO_OVERRIDE = args.repo
     if args.number < 1:
         fail("issue number must be positive")
     comment = read_comment(args)

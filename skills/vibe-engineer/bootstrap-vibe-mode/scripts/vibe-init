@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Initialize the local project-home .vibe configuration directory.
+
+Creates `.vibe/config.toml` from the default template when missing, ensures it
+is listed in the project-home `.gitignore`, creates the configured worktree
+root directory, and reports repo pairs with worktree counts from that root.
+Existing files are left untouched.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tomllib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+DEFAULT_WORKTREE_ROOT = "repos/.worktrees"
+GITIGNORE_ENTRY = ".vibe/config.toml"
+
+
+def config_template(worktree_root: str) -> str:
+    return f"""# Vibe mode local configuration for the project home.
+# This file is local to the project home, gitignored there, and may contain secrets.
+# It is auto-created from this template with default values; edit as needed.
+
+[worktree]
+# Root directory for linked worktrees, relative to the project home.
+root = "{worktree_root}"
+
+[implement]
+# Default concurrency budget written into new effort state.md files.
+default_max_parallel_agents = 3
+
+[webhook]
+# Endpoint receiving JSON event POSTs. Empty disables delivery.
+url = ""
+# Optional bearer token sent as "Authorization: Bearer <token>".
+token = ""
+# Per-request timeout in seconds.
+timeout_seconds = 5
+# Events that may be delivered to the endpoint.
+enabled_events = [
+  "user-decision-required",
+  "round-ready-for-review",
+  "implementation-interrupted",
+  "post-merge-attention-required",
+]
+"""
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"vibe-init: {message}")
+
+
+def check_dependencies() -> None:
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        fail(
+            "PyYAML is required by the skill scripts; install it for this python3 "
+            "(for example `python3 -m pip install pyyaml`)"
+        )
+
+
+def validate_worktree_root(value: str) -> str:
+    text = value.strip()
+    path = Path(text)
+    if not text or path.is_absolute() or ".." in path.parts:
+        fail("worktree root must be a non-empty relative path inside the project home")
+    if '"' in text or "\\" in text or "\n" in text:
+        fail("worktree root contains unsupported characters")
+    return path.as_posix()
+
+
+def read_config_worktree_root(root: Path) -> str:
+    config_path = root / ".vibe" / "config.toml"
+    if not config_path.is_file():
+        return DEFAULT_WORKTREE_ROOT
+    try:
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"cannot parse {config_path}: {error}")
+    section = data.get("worktree", {})
+    if not isinstance(section, dict):
+        fail("config section [worktree] must be a table")
+    value = section.get("root", DEFAULT_WORKTREE_ROOT)
+    if not isinstance(value, str):
+        fail("worktree.root must be a string")
+    return validate_worktree_root(value)
+
+
+def create_if_missing(path: Path, text: str) -> bool:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+        return True
+    except FileExistsError:
+        return False
+
+
+def ensure_gitignore(root: Path, dry_run: bool) -> bool:
+    path = root / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if GITIGNORE_ENTRY in {line.strip() for line in text.splitlines()}:
+        return False
+    if not dry_run:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        path.write_text(text + GITIGNORE_ENTRY + "\n", encoding="utf-8")
+    return True
+
+
+def repo_pairs(root: Path) -> list[Path]:
+    repos_dir = root / "repos"
+    if not repos_dir.is_dir():
+        return []
+    return sorted(
+        (
+            path
+            for path in repos_dir.iterdir()
+            if path.is_dir() and not path.name.startswith(".") and (path / ".git").exists()
+        ),
+        key=lambda item: item.name,
+    )
+
+
+def worktree_count(root: Path, configured_root: str, pair: str) -> int:
+    worktrees_dir = (root / configured_root).resolve()
+    if not worktrees_dir.is_dir():
+        return 0
+    return sum(
+        1
+        for path in worktrees_dir.iterdir()
+        if path.is_dir() and path.name.startswith(f"{pair}--")
+    )
+
+
+def repo_pair_summary(root: Path, configured_root: str) -> list[tuple[str, int]]:
+    return [
+        (repo.name, worktree_count(root, configured_root, repo.name))
+        for repo in repo_pairs(root)
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vibe-init",
+        description="Initialize the local project-home .vibe configuration directory.",
+        epilog=(
+            "Creates .vibe/config.toml from the default template and the configured "
+            "worktree root when missing, and ensures .vibe/config.toml is "
+            "listed in .gitignore. Existing files are left untouched. It reports repo "
+            "pairs with worktree counts from the configured worktree root; worktree "
+            "operations themselves require worktrunk to be installed and configured "
+            "by the user."
+        ),
+    )
+    parser.add_argument("--root", default=".", help="project home root (default: current directory)")
+    parser.add_argument(
+        "--worktree-root",
+        default=DEFAULT_WORKTREE_ROOT,
+        help=f"worktree root relative to project home when creating config.toml (default: {DEFAULT_WORKTREE_ROOT})",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="print planned changes without creating files")
+    args = parser.parse_args(argv)
+    check_dependencies()
+
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        fail(f"project home root does not exist: {root}")
+
+    requested_worktree_root = validate_worktree_root(args.worktree_root)
+    planned: list[tuple[str, str]] = []
+    config_path = root / ".vibe" / "config.toml"
+    if not config_path.exists():
+        configured_root = requested_worktree_root
+        planned.append(("create", config_path.relative_to(root).as_posix()))
+        if not args.dry_run:
+            create_if_missing(config_path, config_template(configured_root))
+    else:
+        configured_root = read_config_worktree_root(root)
+
+    worktree_root_path = (root / configured_root).resolve()
+    if not worktree_root_path.is_dir():
+        planned.append(("create", f"{configured_root}/"))
+        if not args.dry_run:
+            worktree_root_path.mkdir(parents=True, exist_ok=True)
+
+    if ensure_gitignore(root, args.dry_run):
+        planned.append(("update", ".gitignore (.vibe/config.toml)"))
+
+    if not planned:
+        print(".vibe: up to date")
+    else:
+        for action, rel in planned:
+            prefix = "would " if args.dry_run else ""
+            print(f"{prefix}{action}: {rel}")
+
+    print(f"worktree root: {configured_root}")
+    summary = repo_pair_summary(root, configured_root)
+    print(f"repo pairs: {len(summary)}")
+    for pair, count in summary:
+        print(f"  {pair}: {count} worktree(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 NUMBER_PATTERN = re.compile(r"# #([0-9]+)")
+REPO_OVERRIDE: str | None = None
 
 
 def fail(message: str) -> NoReturn:
@@ -16,8 +17,11 @@ def fail(message: str) -> NoReturn:
 
 
 def run_tea(args: list[str]) -> subprocess.CompletedProcess[str]:
+    command = ["tea", *args]
+    if REPO_OVERRIDE:
+        command += ["--repo", REPO_OVERRIDE]
     try:
-        return subprocess.run(["tea", *args], capture_output=True, text=True)
+        return subprocess.run(command, capture_output=True, text=True)
     except FileNotFoundError:
         fail("tea CLI not found on PATH")
 
@@ -68,7 +72,13 @@ def main() -> None:
     body_source.add_argument("--body-file", help="file holding the issue body")
     parser.add_argument("-L", "--labels", help="comma-separated labels to apply")
     parser.add_argument("--milestone", help="milestone to attach after creation")
+    parser.add_argument(
+        "--repo",
+        help="Gitea repository slug or local repository path passed to tea; default infers from the current Git remote",
+    )
     args = parser.parse_args()
+    global REPO_OVERRIDE
+    REPO_OVERRIDE = args.repo
 
     title = args.title.strip()
     if not title:

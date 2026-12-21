@@ -30,12 +30,12 @@ Handoff and retention copy only `tests` by default, with `artifacts` as an expli
 
 Generic structure and operations are defined above. Repository-specific scratch integration such as public test recipes, quality gates, CI artifact paths, and review-flow conventions lives in the repository's own docs; read it only when needed.
 
-Resolve `<skill-dir>` as the absolute directory containing this `SKILL.md`. Run scripts with `python3 -I`; directory arguments may name primary checkouts, linked worktrees, or plain directories used as scratch roots.
+Resolve `<skill-dir>` as the absolute directory containing this `SKILL.md`. Run scripts with `python3 -B`; directory arguments may name primary checkouts, linked worktrees, or plain directories used as scratch roots.
 
 ## Initialize
 
 ```bash
-python3 -I <skill-dir>/scripts/scratch-init.py <worktree>
+python3 -B <skill-dir>/scripts/scratch-init.py <worktree>
 ```
 
 Prepare a worktree for scratch use without clearing existing content. Done when the local categories exist and scratch is ignored.
@@ -43,7 +43,7 @@ Prepare a worktree for scratch use without clearing existing content. Done when 
 ## Inventory
 
 ```bash
-python3 -I <skill-dir>/scripts/scratch-list.py [worktree]
+python3 -B <skill-dir>/scripts/scratch-list.py [worktree]
 ```
 
 List local and named tests, artifacts, tmp, and vibe categories with file counts, sizes, and totals. The worktree defaults to the current directory. This operation is read-only.
@@ -51,7 +51,7 @@ List local and named tests, artifacts, tmp, and vibe categories with file counts
 ## Hand off
 
 ```bash
-python3 -I <skill-dir>/scripts/scratch-handoff.py \
+python3 -B <skill-dir>/scripts/scratch-handoff.py \
   [--branch <branch>] \
   <implementation-worktree> <integration-worktree> <change> [tests] [artifacts]
 ```
@@ -61,7 +61,7 @@ Copy local categories into `.scratch/<change>/<implementation-branch>/`. Omit ca
 ## Retain
 
 ```bash
-python3 -I <skill-dir>/scripts/scratch-retain.py \
+python3 -B <skill-dir>/scripts/scratch-retain.py \
   [--branch <branch>] \
   <integration-worktree> <main-worktree> <change> <source-branch|local> [tests] [artifacts]
 ```

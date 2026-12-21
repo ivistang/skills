@@ -28,7 +28,7 @@ Actively build and sharpen the project's domain model as you work. This is the *
    Run from the project home root:
 
    ```bash
-   python3 -I <skill-dir>/scripts/domain_docs_check.py --root .
+   python3 -B <skill-dir>/scripts/domain_docs_check.py --root .
    ```
 
    Fix violations in place; the checker never auto-fixes or renames files.
