@@ -1,60 +1,51 @@
 ---
 name: bootstrap-vibe-mode
-description: "Bootstrap or refresh a vibe-mode project home: create fixed folders, write README.md and AGENTS.md, and semantically merge PROJECT_MAP.md."
+description: "Bootstrap or refresh a vibe-mode project home: create fixed folders and config, initialize the project-local qmd index for idea, research, domains, specs, kb, and lessons, write README.md and AGENTS.md, and semantically merge PROJECT_MAP.md."
 disable-model-invocation: true
 ---
 
 # Bootstrap Vibe Mode
 
-Scaffold or refresh this directory as a vibe-mode project home. Run from the project root. The fixed layout and file contracts live in [reference/PROJECT-HOME.md](reference/PROJECT-HOME.md).
+Scaffold or refresh this directory as a vibe-mode project home. Run from the project home root.
 
-**Never overwrite an existing file silently.** Read the existing file, show the proposed change, and ask the user's intent before editing it. This applies to `README.md`, `PROJECT_MAP.md`, and `AGENTS.md`.
+**Get explicit user approval before overwriting an existing file.**
 
-## Process
+## 1. Create fixed directories and local config
 
-### 1. Explore
-
-Read the current root: existing `README.md`, `PROJECT_MAP.md`, `AGENTS.md`, fixed directories, repository checkouts under `repos/<pair-name>/`, worktree directories under `worktrees/<pair-name>--<branch-sanitized>`, and any project-specific docs such as `PRODUCT.md` or `ROADMAP.md`. Identify missing fixed directories and user edits that must survive.
-
-Check repository layout against the `repos/<pair-name>/` and `worktrees/<pair-name>--<branch-sanitized>` convention; note existing pairs and any missing or misnamed entries. There is no primary repository; pairs are independent and may point to the same repository on different branches.
-
-End when you know the existing files, repository layout, missing fixed directories, and what the user already owns.
-
-### 2. Confirm intent
-
-Ask the user what they want for every existing file before changing it. Present:
-
-- repository pairs (`repos/<pair-name>/` + `worktrees/<pair-name>--<branch-sanitized>`), current vs proposed;
-- missing directories to create;
-- for each existing file: keep / update specific parts / semantically merge / replace (replace only if explicitly requested);
-- the AGENTS section to insert or update.
-
-Confirm the required AGENTS facts — issue tracker host and label vocabulary, domain docs authority, and vibe-mode workflow pointers — when the directory does not already settle them. Ask only for values that remain open; never infer permission to overwrite from an earlier run.
-
-End when the user approves the changes file by file.
-
-### 3. Create fixed directories
-
-Run:
+Confirm the worktree root with the user (default `repos/.worktrees`); pass `--worktree-root <path>` when creating `.vibe/config.toml`, or edit an existing config with user approval. Run:
 
 ```bash
-python3 -I <skill-base-dir>/scripts/bootstrap_dirs.py --root <project-home> [--dry-run]
+python3 -B <skill-base-dir>/scripts/bootstrap_dirs.py --root <project-home> [--dry-run]
+python3 -B <skill-base-dir>/scripts/vibe-init --root <project-home> [--worktree-root <path>] [--dry-run]
 ```
 
-It creates missing project-home directories: `changes/`, `specs/`, `out-of-scope/`, `domains/`, `workflow/`, `runbook/`, `notes/` (with `research/` and `idea/`), `progress/` (with `handoffs/`), and `tmp/`. It does not create code repositories, worktrees, `progress/vibe/<effort-id>/` (vibe-mode creates that on effort init), or content docs such as `PRODUCT.md` and `ROADMAP.md`.
+`bootstrap_dirs.py` creates the fixed project-home directories and skips existing ones. `vibe-init` creates `.vibe/config.toml` from its template and the configured worktree root, and ensures `.vibe/config.toml` is listed in `.gitignore`; it also prints repo pairs with worktree counts from the configured root. Role instruction files are created on demand by `orchestration.py delegate`, not during bootstrap. The bootstrap scripts check that the running `python3` can import PyYAML, which the skill scripts require, and fail with an installation hint when it is missing. Existing files are left untouched. Remind the user to install worktrunk (`wt`, for example `cargo install worktrunk`) and configure its user-level `worktree-path` to match the configured `worktree.root`.
 
-End when the script exits 0 and reports the directories present.
+## 2. Write or merge files
 
-### 4. Write or merge files
+Read existing `README.md`, `PROJECT_MAP.md`, and `AGENTS.md`. For each existing file, show the proposed change and get the user's decision on keeping it, updating specific parts, semantically merging, or replacing it (replace only if explicitly requested). When the directory does not already settle them, confirm the required AGENTS facts — issue tracker host, label vocabulary or its owning skill, domain docs authority, and vibe-mode workflow pointers.
 
-- `README.md`: write from [templates/README.md](templates/README.md) if missing; if present, keep its title and change only the approved parts.
-- `PROJECT_MAP.md`: semantically merge. Preserve existing wording and user edits; add missing fixed entries, update stale descriptions, and remove entries only for paths that no longer exist. Use [templates/PROJECT_MAP.md](templates/PROJECT_MAP.md) when creating it. Keep the file to the single `# Project Artifacts` code block. Include project-specific files such as `PRODUCT.md` only when they actually exist at the root; never create them.
-- `AGENTS.md`: use [templates/AGENTS-SECTION.md](templates/AGENTS-SECTION.md) for the top intro and `## Agent skills` sections. **Issue tracker, Domain docs, and Vibe Mode must exist**; update matching sections in place, add missing ones, preserve every existing user edit and unrelated line. Use the English skeleton and never overwrite the whole file without explicit approval.
+Create missing files from [templates/README.md](templates/README.md), [templates/PROJECT-MAP.md](templates/PROJECT-MAP.md), and [templates/AGENTS-SECTION.md](templates/AGENTS-SECTION.md); create a missing runbook index from [templates/runbook-README.md](templates/runbook-README.md); update existing files in place per the approved plan. `README.md` is the short English entry linking `PROJECT_MAP.md`; `PROJECT_MAP.md` is the single `# Project Artifacts` code block reflecting real paths with hidden directories omitted; `AGENTS.md` keeps the required Issue tracker, Domain docs, and Vibe Mode sections and preserves unrelated lines. Lessons are discovered through their files and QMD collection, without a README index.
 
-End when each file matches the approved plan and no unrelated content changed.
+## 3. Initialize the project-local qmd index
 
-### 5. Verify
+After the fixed directories exist, initialize or verify the project-local `.qmd/` index with six collections:
 
-Read back the changed files and `git diff --stat`. Confirm: fixed directories exist; README is the short entry; MAP is the single `# Project Artifacts` code block and reflects real paths; AGENTS has an accurate top intro plus the required Issue tracker, Domain docs, and Vibe Mode sections and its other Agent skills sections; repository paths follow the `repos/<pair-name>/` and `worktrees/<pair-name>--<branch-sanitized>` convention.
+| Collection | Directory |
+|---|---|
+| `idea` | `notes/idea/` |
+| `research` | `notes/research/` |
+| `domains` | `domains/` |
+| `specs` | `specs/` |
+| `kb` | `runbook/kb/` |
+| `lessons` | `runbook/lessons/` |
 
-End when the readback matches the approved plan and no unrelated file changed.
+```bash
+python3 -B <skill-base-dir>/scripts/qmd-init --root <project-home> [--dry-run]
+```
+
+The script runs `qmd init` when the project-local index is missing, keeps `.qmd/` in the project-home `.gitignore`, writes all six collections into `.qmd/index.yml` with `README.md` ignored, removes the legacy whole-directory `runbook` and `notes` collections, runs `qmd update`, and verifies every collection path. It is idempotent and skips with a message when the `qmd` CLI is unavailable. A qmd index tolerates an empty folder. Use the `qmd` skill for embedding and search maintenance.
+
+## 4. Verify
+
+Read back the changed files and `git diff --stat`. Confirm: fixed directories exist; `.vibe/config.toml` and the configured worktree root exist and `.vibe/config.toml` is gitignored; README is the short entry; MAP is the single `# Project Artifacts` code block and reflects real paths; the runbook index exists, `.qmd/` is gitignored, and the project-local qmd index has `idea`, `research`, `domains`, `specs`, `kb`, and `lessons` collections over their exact directories with `README.md` ignored when qmd is installed; AGENTS has an accurate top intro plus the required Issue tracker, Domain docs, and Vibe Mode sections and its other Agent skills sections; repository checkouts follow the `repos/<pair-name>/` convention and linked worktrees are discovered through worktrunk.

@@ -1,0 +1,36 @@
+# Ticket plan for `ticket-tracker apply-plan --change <change> --round <N> --plan <plan.toml>`.
+# Top-level fields are only [spec] and [[tickets]]; local tickets carry no category, state, or labels (status is managed by ticket-tracker).
+# [spec] requires non-empty title and body; body uses ## Scope and ## Notes.
+# [[tickets]] is a non-empty array. Each ticket key is unique and matches ^[A-Za-z0-9][A-Za-z0-9._-]*$; keys are plan-local and resolve to created ticket ids.
+# slug is optional; when omitted it is derived from key (lowercase, non-[a-z0-9] runs become '-', trimmed). Every slug must be non-empty, kebab-case, and unique within the plan.
+# Each ticket requires non-empty title and body; body uses ## What to build and ## Acceptance criteria with AC-1, AC-2, ... .
+# blocked_by lists plan keys (default []); every reference must exist, no key may depend on itself, and the graph must be acyclic.
+# To depend on another ticket, list its plan key, e.g. blocked_by = ["other-key"].
+
+[spec]
+title = "Round 0 coordination title"
+body = '''
+## Scope
+
+...
+
+## Notes
+
+...
+'''
+
+[[tickets]]
+key = "search-hit-block"
+slug = "search-hit-block"   # optional; derived from key when absent
+title = "Search hit block"
+body = '''
+## What to build
+
+...
+
+## Acceptance criteria
+
+- AC-1: ...
+- AC-2: ...
+'''
+blocked_by = []   # plan keys; default []

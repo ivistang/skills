@@ -4,105 +4,83 @@ State is a local scheduling pointer kept in the project home at `progress/vibe/`
 
 ```text
 <project-home>/progress/vibe/<effort-id>/
-  state.md        # effort identity, change pointer, stage, status, pointers, history
-  triage-record.md # Rework candidate intake, dispositions, issues, and blocked_by
-  lessons.json    # bounded pending-lesson ledger (see LESSONS.md)
+  state.md        # effort identity, change pointer, stage, round, status, pointers, history
+  candidates.md   # candidate registry: intake, dispositions, exits, and blocked_by
+  lessons.json    # lesson ledger owned by the lesson skill
   retro.json      # retro candidates with completed/rejected dispositions (retro stage)
+  hooks.log       # webhook delivery log (last line reported by show/status)
 ```
 
-Run script commands from the project home root; state is local and never committed, and is never stored in a code worktree.
+Run script commands inside the project home or any descendant; `.vibe/config.toml` is discovered upward and all project paths resolve from its directory. State is local and never committed, and is never stored in a code worktree.
 
 ## `state.md`
 
-The script owns the frontmatter and history lines in `state.md`, and the separate triage ledger described below; agents may add pointer lines through `set --pointer`:
+`state.md` is the effort's local scheduling and recovery file. The script owns its frontmatter and history lines; agents add pointer lines through `set --pointer`. See [STATE-TEMPLATE.md](../templates/STATE-TEMPLATE.md) for the file shape and field comments.
 
-```markdown
----
-effort: document-search-a1b2
-change: document-search
-parent: none
-goal: Find and replace documents through the existing editor write gate
-stage: rework
-status: active
-updated_at: 2026-12-15
-next: execute current issue #123 through rework-spec
-interruption: none
----
+State writes are authoritative. Only after a state write succeeds does `vibe_state.py` send the enabled webhook event for a recorded wait or interruption; failure never rolls back state and is logged in `progress/vibe/<effort-id>/hooks.log`. `show`/`status` report the last webhook log line. Events are `user-decision-required` (ticket-plan approval, contract decision, merge confirmation, or an execution or actual-main verification stop needing user action), `round-ready-for-review`, `implementation-interrupted`, and `post-merge-attention-required`. The payload carries a stable `event_id`, event, `occurred_at`, effort, change, repo, stage, round, recovery pointers, and relevant stage/HEAD/PR/interruption fields; it carries no code, spec, or comment bodies and no secrets. Retries are bounded; `vibe_state.py webhook --event <event> --dry-run` validates without network.
 
-## Pointers
+History saves the full effort history; entries are never trimmed. `status` prints the tracked summary (stage/round, status, budget, updated date, next, interruption, waiting event/reason, last webhook result) plus the dependency frontier, blocked changes, errors, and recommendation. Default `show` prints the recovery projection for one effort: stage, status, budget, next, interruption, waiting event/reason, pointers, the last few history entries, and the last webhook result. `show --full` prints the raw `state.md` including full history.
 
-- change_dir: changes/document-search
-- explore_commit: abc1234
-- spec_ticket: (none)
-- triage_record: progress/vibe/document-search-a1b2/triage-record.md
+`state.md` describes effort scheduling and pointers. When a durable requirement or proof fact exists in a spec file, local ticket comment, PR, or verifier document, point at it from `state.md`; do not duplicate its content. During `implement`, implementation and review progress lives in local tickets under `changes/<change>/tickets/` and project home `progress/vibe/<effort-id>/orchestration-round-<NN>/progress.md` (local process record); `state.md` keeps the `orchestration_record` pointer to the current round's file and does not mirror its contents. Candidate intake, dispositions, exits, and blockers live in the separate `candidates.md`, leaving `state.md` semantics unchanged.
 
-## History
+## Candidate registry
 
-- 2026-12-15 init: stage=tickets status=active
-- 2026-12-15 stage tickets -> implement (user-approved); note: published graph approved
-- 2026-12-15 stage implement -> rework (user-approved); note: initial PR pushed
-```
-
-Fields:
-
-- `effort`: immutable generated ID; matches `progress/vibe/<effort-id>/`.
-- `change`: current change directory base name; the one mutable pointer for this effort. Commands with `--change <change>` resolve the owning effort from this field, so the user never needs to remember the generated ID; `--effort <effort-id>` is an optional disambiguator.
-- `parent`: parent effort ID when the change is a split successor, otherwise `none`.
-- `goal`: one-line outcome; never a copy of spec text.
-- `stage`: `explore | propose | tickets | implement | rework | integrating | retro | done`. Legacy `after-merged` state is normalized to `integrating` when read.
-- `status`: one of:
-  - `active` — normal running state;
-  - `paused` — deliberately stopped, resumable at the recorded `next` action;
-  - `interrupted` — stopped mid-stage with a reason; resume through the current stage reference;
-  - `blocked` — waiting on a dependency, user decision, or external condition named in `next`;
-  - `done` — workflow closed after an explicit retro confirmation; eligible for `prune`.
-
-Every stage change requires explicit user approval: pass `--confirm-transition` only after the user approves, and use `--confirm-done` for `retro → done`. History records the approval as `(user-approved)` or `(user-confirmed)`; the script refuses unconfirmed stage changes.
-- `updated_at`: local calendar date.
-- `next`: the concrete next action and current stage reference.
-- `interruption`: current interruption reason, or `none`; a reason is recorded in history when it is set.
-- Pointers: paths, SHAs, ticket/PR numbers, worktree/branch names. Update keys as they appear; keep them as pointers rather than copies. For `implement` and `rework`, point to the spec coordination ticket, integration worktree/branch, and progress record; do not copy ticket frontier or review state here.
-
-History keeps the most recent 20 entries; older entries are trimmed with an omitted-count marker. `state.md` describes effort scheduling and pointers. When a durable requirement or proof fact exists in a spec file, ticket comment, PR, or verifier document, point at it from `state.md`; do not duplicate its content. During `implement` and `rework`, implementation and review progress lives in tickets and project home `progress/vibe/<effort-id>/orchestration/progress.md` (local process record), not in Vibe Mode state. Rework candidate intake and dispositions live in the separate `triage-record.md`, leaving `state.md` semantics unchanged.
-
-## Rework triage record
-
-The ledger is `progress/vibe/<effort-id>/triage-record.md`; `state.md` carries only its `triage_record` pointer. The Rework reference batch-registers raw requirements and existing triage issues as pending candidates, then judges them one at a time while independent current candidates run their own implementation loops:
+The registry is `progress/vibe/<effort-id>/candidates.md`; `state.md` carries only its `candidates` pointer. Every item not executed immediately — an unexecuted implementation finding or new user feedback in a follow-up round — is first registered as a candidate, then disposed. Each candidate has one record under `## Candidates`:
 
 ```bash
-vibe_state.py triage-intake --change <change> \
-  [--requirement "<one-sentence requirement>" ...] [--issue <number> ...]
-vibe_state.py triage-record --change <change> --id <candidate-id> \
-  --disposition <current|deferred|wontfix> [--issue <number>] \
-  [--blocked-by <c2,c3|none>] [--summary "<refined one-sentence summary>"]
-vibe_state.py triage-update --change <change> --id <candidate-id> \
-  [--disposition <current|deferred|wontfix>] [--issue <number>] \
-  [--blocked-by <c2,c3|none>] [--summary "<refined one-sentence summary>"]
-vibe_state.py triage-list --change <change> \
+vibe_state.py candidate-intake --change <change> \
+  [--requirement "<one-line summary>" ...] [--issue <number> ...]
+vibe_state.py candidate-record --change <change> --id <candidate-id> \
+  --disposition <current|deferred|wontfix> [--category bug|enhancement] \
+  [--summary "..."] [--evidence "..."] [--reason "..."] [--impact "..."] \
+  [--exit-ticket <ticket-id> | --exit-issue <number> | --exit-idea <filename> | --exit-out-of-scope <path>] \
+  [--blocked-by <c2,c3|none>]
+vibe_state.py candidate-update --change <change> --id <candidate-id> \
+  [--disposition <current|deferred|wontfix>] [--category bug|enhancement] \
+  [--summary "..."] [--evidence "..."] [--reason "..."] [--impact "..."] \
+  [--exit-ticket <ticket-id> | --exit-issue <number> | --exit-idea <filename> | --exit-out-of-scope <path>] \
+  [--blocked-by <c2,c3|none>]
+vibe_state.py candidate-list --change <change> \
   [--disposition pending|current|deferred|wontfix]
-vibe_state.py triage-export --change <change> [--id <candidate-id>]
+vibe_state.py candidate-export --change <change> [--id <candidate-id>]
 ```
 
-Record shape:
+Record shape (the script owns the format; field order is preserved):
 
 ```text
-- pending | c1 | none | none | newly registered requirement
-- current | c2 | #442 | none | existing issue selected for current work
-- current | c3 | #500 | c2 | current work blocked by candidate c2
-- deferred | c4 | none | none | unfiled requirement preserved for later
-- wontfix | c5 | none | none | unfiled rejected requirement
+- id: c1
+  disposition: pending
+  category: none
+  summary: <one-line summary, at most 240 characters>
+  evidence: none
+  reason: none
+  impact: none
+  exit: none
+  blocked_by: none
 ```
 
-Fields are disposition, stable candidate ID, optional issue, candidate-ID `blocked_by`, and one-sentence summary. Intake assigns IDs `c1`, `c2`, ... and starts every new candidate as `pending`. Repeating an existing issue or identical unfiled summary returns the existing candidate instead of duplicating it.
+Field values:
 
-- Creation and revision are separate commands. `triage-record` writes a pending candidate's first outcome and refuses an already decided one; `triage-update` revises a decided candidate's issue, `blocked_by`, summary, or disposition and refuses a pending one or an empty change. Leaving `current` clears `blocked_by`.
-- Issue links are optional for every disposition. An existing issue is preserved automatically; an unfiled current requirement receives its issue link after the decision through `triage-update --id <id> --issue <number>`.
-- Only current candidates carry `blocked_by`. The script rejects unknown blockers, self-dependencies, cycles, and dependencies on deferred/wontfix candidates. Pending or unfiled blockers are recorded but do not become executable until they are filed, current, and merged.
-- `triage-export` prints the ledger as provider-neutral JSON: per candidate its disposition, issue, summary, and each blocker's filed issue. The repository's blocker-sync script decides by type from that export: only filed current candidates get a ticket `## Blocked by` section, and only once every blocker is filed. Unfiled requirements and non-current candidates keep their dependencies in this ledger alone.
-- Only filed current issues enter `rework-spec`, and each starts as soon as its own dependencies have green Merge verification. One candidate's implementation never creates a barrier for another candidate's triage. Deferred and wontfix candidates need no ticket.
-- `triage-intake`, `triage-record`, and `triage-update` are available only in stage `rework`; `triage-list` and `triage-export` remain readable in later stages. Every ledger write uses an effort-local file lock plus atomic replacement so parallel small loops cannot allocate duplicate IDs or overwrite each other.
-- Unknown candidate IDs, duplicate issue links, and invalid issue numbers are refused. The summary is one line of at most 240 characters without `|`; duplicate candidate/issue IDs and malformed records fail parsing.
-- The `triage` skill owns only single-candidate evaluation and any existing issue's triage record; `rework-spec` owns each filed current candidate's TDD, fresh review, serial merge, and merged-tree proof.
+- `id`: stable candidate ID `c1`, `c2`, ...; new candidates take the next number.
+- `disposition`: `pending | current | deferred | wontfix`.
+- `category`: `none | bug | enhancement`.
+- `summary`: one line, at most 240 characters.
+- `evidence`, `reason`, `impact`: one-line pointer/text, or `none`; they record reproduction/evidence pointers, the reason not to execute now, and the future impact.
+- `exit`: `none`, `ticket:<ticket-id>`, `issue:#<n>`, `idea:<filename>`, or `out-of-scope:<path>`.
+- `blocked_by`: comma-separated candidate IDs or `none`.
+
+Commands and rules:
+
+- `candidate-intake`, `candidate-record`, and `candidate-update` are available only in stage `implement`. `candidate-list` and `candidate-export` are readable in any stage.
+- `candidate-intake` registers each requirement or existing issue as `pending` with category `none`; a new candidate takes the next `c<N>` ID. Intake is idempotent: an identical requirement summary or an issue already recorded by `#<n>` evidence returns the existing candidate. `--issue <n>` creates or returns a candidate with summary `Issue #<n>` and evidence `#<n>`. Every write uses an effort-local `.candidates.lock` file lock plus atomic replacement so parallel loops cannot allocate duplicate IDs or lose updates.
+- `candidate-record` writes a pending candidate's first outcome and requires `--disposition`; it refuses an already decided candidate. `candidate-update` revises a decided candidate, refuses a pending one, and requires at least one change option.
+- Only `current` candidates may carry `blocked_by`. The script rejects unknown blockers, self-dependencies, cycles, and blockers that are `deferred` or `wontfix`. A `pending` blocker may be recorded but is not executable until it is current. Setting a candidate to a non-current disposition clears `blocked_by`; supplying a non-empty `blocked_by` for a non-current candidate is refused.
+- Duplicate candidate IDs, unknown candidate IDs, out-of-order/malformed records, unknown fields, and invalid field values fail parsing or recording.
+- `candidate-list` prints one line per candidate with ID, disposition, category, exit, blocked_by, and summary. `candidate-export` prints the records as JSON in registry order (fields as stored).
+- Candidate disposition routes the exits: a deferred `bug` becomes a Gitea issue (`issue:#<n>`); a deferred `enhancement` becomes an idea file `notes/idea/YYYY-MM-DD-<slug>.md` (`idea:<filename>`); a refused `enhancement` goes to `out-of-scope/<path>` (`out-of-scope:<path>`); a refused `bug` closes its issue, or needs no exit when it has no issue. A `current` candidate records its exit ticket ID (`ticket:<ticket-id>`).
+- A candidate is not durable. Every candidate has an exit; the exit is persistent and self-contained, so cleaning the registry does not affect reading, verifying, or closing the ticket, idea, issue, or out-of-scope record. Persistent artifacts never point back to candidate IDs; tickets, ideas, and issues do not record candidate IDs.
+- Presentation requirement: after ticket publication and exit recording, and before dispatching any work in a follow-up round, the coordinator presents all candidates' status first, generated from the registry (one line per candidate via `candidate-list`). For each `current` candidate it also appends that ticket's status from `ticket-tracker show`; ticket status is never copied into the registry.
+- Leaving `implement` (`implement → integrating`) is refused while any candidate is `pending`, any `deferred` candidate has exit `none`, or any `current` candidate has no `ticket:` exit. Every candidate at round close must be registered; the script checks the candidate gates on the transition.
 
 ## Change lookup and authorization
 
@@ -115,51 +93,39 @@ Fields are disposition, stable candidate ID, optional issue, candidate-ID `block
 
 ## Initialization rule
 
-Only track a change that exists and is committed in `HEAD`; there is no pre-change state. Unfinished or abandoned exploration before a change is created has no Vibe Mode state. Wayfinder runs outside Vibe Mode and is not tracked here: recommending or choosing it exits Vibe Mode without creating state, and re-entry requires a committed change plus explicit `init`.
+Only track a change whose directory exists and is committed in `HEAD` through the exploration gate; unfinished or abandoned exploration has no Vibe Mode state. Wayfinder runs outside Vibe Mode and is not tracked here: recommending or choosing it exits Vibe Mode without creating state, and re-entry requires a committed change plus explicit `init`.
 
-`init --change <change>` generates the immutable effort ID from the change name plus a short random suffix, records the initial `change` pointer, and rejects a change that another effort already tracks. When a later session needs to re-enter `explore` or `propose` for an already tracked change, keep the same effort and append a transition to history instead of creating another state.
+`init --change <change> --stage change` generates the immutable effort ID from the change name plus a short random suffix, records the initial `change` pointer, and rejects a change that another effort already tracks. It writes `max_parallel_agents` from the configured default budget (fallback 3); first entry into `implement` fills a missing legacy budget, and a default change never overrides an existing effort budget. It writes `round` as `0`, or accepts `--round <N>` for `--stage implement` (validated against the ticket store). When a later session needs to re-enter `change` for an already tracked change, keep the same effort and append a transition to history instead of creating another state.
 
 ## Splits and renames
 
-Each effort handles one change. A split produces dependent changes; keep the current effort for its existing change and initialize each successor as a child effort only after its change is committed:
+Each effort handles one change. A split produces separate changes; keep the current effort for its existing change and initialize each successor as a child effort only after its change is committed:
 
 ```bash
-vibe_state.py init --change <successor> --stage explore --parent <parent-change-or-effort>
+vibe_state.py init --change <successor> --stage change --parent <parent-change-or-effort>
 ```
 
-The child effort records the parent effort ID, starts with fresh lessons/retro, and tracks only its own change. Dependencies between slices stay in each proposal's `Change dependencies:` declaration.
+The child effort records the parent effort ID, starts with fresh lessons/retro, and tracks only its own change. Blocked-by relationships between slices stay in each proposal's `blocked_by` frontmatter.
 
-When `spec-propose` renames a tracked change directory, update the pointer with `vibe_state.py rename --old <old> --new <new>`; the state directory, lessons ledger, and retro candidates stay in place. The new change directory must exist, and no other effort may already point to it.
+When the change stage renames a tracked change directory (`spec-change rename`), update the pointer with `vibe_state.py rename --old <old> --new <new>`; the state directory, lessons ledger, and retro candidates stay in place. The new change directory must exist, and no other effort may already point to it.
 
-## Dependency declaration
-
-The dependency frontier is derived from each active change's `changes/<change>/proposal.md`. In the `## Dependencies` section, declare change names in a single machine-readable line:
-
-```markdown
-## Dependencies
-
-Change dependencies: `document-navigation`, `document-tabs`
-
-- Prose notes explaining the dependency...
-```
-
-Use `Change dependencies: none` when there are no change prerequisites. Keep prose notes below the line; backticked non-change terms belong in the notes, not in the `Change dependencies:` line.
+## Dependency frontier
 
 `vibe_state.py status` reads active changes and archived change names (`archive/YYYY-MM-DD-<name>`), maps each tracked effort by its `change` pointer, and reports:
 
-- active change dependency → unresolved blocker;
-- archived dependency → delivered and satisfied;
+- active `blocked_by` change → unresolved blocker;
+- archived `blocked_by` change → delivered and satisfied;
 - unknown name → reported error;
 - cycles → reported error.
 
-It prints tracked efforts with their change names and effort IDs, the frontier, blocked changes, errors, and a recommendation. `status` exits nonzero when the graph or state pointers have errors. Run it before choosing a new change or resuming a session.
+It prints tracked efforts with their change names, effort IDs, stage (and round during `implement`), and status, the frontier, blocked changes, errors, and a recommendation. `status` exits nonzero when the graph or state pointers have errors. Run it before choosing a new change or resuming a session.
 
 ## Cleanup
 
-State, the triage ledger, and lessons are local workflow records; cleaning them never removes Git, ticket, PR, or archive records.
+State, the candidate registry, and the lesson ledger are local workflow records; cleaning them never removes Git, local ticket, PR, archive, or runbook records.
 
 - `vibe_state.py prune` removes every effort whose `stage` is `done`. Run it after the post-archive retro closes the workflow or when tidying completed workflows.
-- `vibe_state.py remove --change <change>` removes one state directory only when `stage` is `done` and no pending lessons remain. Use `--force` for an abandoned workflow, a tracked explore switching to wayfinder, or to discard pending lessons deliberately; it prints the discarded lesson count. A discarded state can be recreated later only by an explicit new `init --change <change>`.
-- `vibe_state.py rename --old <old> --new <new>` updates a tracked change pointer when `spec-propose` renames the change directory; it does not move the state directory or its lesson/retro files, and records the rename in history.
-- During `retro`, `vibe_state.py retro-add/list/resolve` records candidates and their `completed` or `rejected` dispositions. `done` is refused while any candidate is pending; after all are resolved, the user must explicitly confirm closing with `--confirm-done`.
-- `progress/vibe/` is local workflow state, not handed off or retained by the `scratch` skill. Never copy it as product evidence; durable conclusions belong in tickets, PRs, specs, or verifier files.
+- `vibe_state.py remove --change <change>` removes one state directory only when `stage` is `done`. Use `--force` for an abandoned workflow, a tracked change switching to wayfinder, or to discard local state; remove deletes the effort's local lesson ledger with the state directory. A discarded state can be recreated later only by an explicit new `init --change <change>`.
+- `vibe_state.py rename --old <old> --new <new>` updates a tracked change pointer when the change stage renames the change directory; it does not move the state directory or its lesson/retro files, and records the rename in history.
+- During `retro`, `vibe_state.py retro-add/list/resolve` records candidates and their `completed` or `rejected` dispositions; the lesson skill resolves pending lessons and checks the runbook. `done` is refused while any retro candidate is pending; before closing, the lesson skill's `pending` gate for this change and `runbook-check` must pass. After all are resolved, the user must explicitly confirm closing with `--confirm-done`.
+- `progress/vibe/` is local workflow state, not handed off or retained by the `scratch` skill. Never copy it as product evidence; durable conclusions belong in tickets, PRs, specs, verifier files, or runbook lessons.

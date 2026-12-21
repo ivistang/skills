@@ -9,6 +9,7 @@ import time
 from typing import NoReturn, Optional
 
 TERMINAL_STATUSES = {"completed", "failed", "failure", "cancelled", "canceled"}
+REPO_OVERRIDE: str | None = None
 
 
 def fail(message: str) -> NoReturn:
@@ -36,8 +37,11 @@ def nonnegative_int(value: str) -> int:
 
 
 def run_tea(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    command = ["tea", *arguments]
+    if REPO_OVERRIDE:
+        command += ["--repo", REPO_OVERRIDE]
     try:
-        return subprocess.run(["tea", *arguments], capture_output=True, text=True)
+        return subprocess.run(command, capture_output=True, text=True)
     except FileNotFoundError:
         fail("tea CLI not found on PATH")
 
@@ -154,7 +158,13 @@ def main() -> int:
         default=60,
         help="delay between polls (default: 60)",
     )
+    parser.add_argument(
+        "--repo",
+        help="Gitea repository slug or local repository path passed to tea; default infers from the current Git remote",
+    )
     args = parser.parse_args()
+    global REPO_OVERRIDE
+    REPO_OVERRIDE = args.repo
 
     if not args.commit_sha:
         fail("commit-sha must not be empty")

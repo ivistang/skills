@@ -9,7 +9,7 @@ The user has asked for a **retrospective**. Reconstruct what happened from durab
 
 Read the durable records for the session or change before the transcript:
 
-- `vibe-mode` state and lessons when this workflow is tracked;
+- `vibe-mode` state, pending lessons, and runbook lessons when this workflow is tracked;
 - change artifacts: proposal, design, target specs, tasks, `spec-delta.md`;
 - tickets and comments: Decomposition, Pre-merge review, Merge verification, Contract decision;
 - PR, CI, verifier surface output, and scratch probe/report pointers;
@@ -40,8 +40,8 @@ Mechanical violations get a guard instead of a prose rule. A judgment rule goes 
 
 ## Admission and deduplication
 
-- Do not duplicate an existing verifier, rule document, skill instruction, or pending lesson.
-- Mark a candidate as lesson-worthy when the same failure class occurred at least twice with independent evidence and is worth encoding as a rule; the calling workflow decides whether to record it through `vibe-mode`'s `lesson-add` so the normal bounds and guard action apply. Do not keep a separate retro lesson backlog.
+- Do not duplicate an existing verifier, rule document, skill instruction, pending lesson, or runbook lesson.
+- Mark a candidate as lesson-worthy when the same failure class occurred at least twice with independent evidence and is worth encoding as a guard, rule, or runbook lesson; the calling workflow loads the `lesson` skill and records it in the single lesson ledger. Do not keep a separate retro lesson backlog.
 - A single occurrence can still be proposed as a normal repository change or skill edit when the user judges the fix worthwhile; it does not enter the lesson ledger merely because retro found it.
 
 ## Report

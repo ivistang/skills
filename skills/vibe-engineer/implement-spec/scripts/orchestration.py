@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Allocate shared implement/rework orchestration state in the project home progress area.
+"""Allocate per-round orchestration state in the project home progress area.
 
-This script owns only two mechanical jobs: create the local orchestration
-directory with a progress template, and allocate one stage-owned delegation
-plus the path for its paired report. The orchestration directory lives under
-progress/vibe/<effort-id>/orchestration in the project home (local process
-records, gitignored in the home repo), resolved from the integration worktree
-via the project home layout (`repos/<pair-name>/`, `worktrees/<pair-name>--<branch>/`) and
-its vibe effort state. It does not dispatch agents, compute a
-ticket graph, judge completion, write progress content, merge, commit, push,
-or know any project quality-gate command.
+This script owns two mechanical jobs: create the local orchestration progress
+panel for one round, and allocate one round-owned delegation plus the path for
+its paired report. Progress panels, delegations, and reports live under
+progress/vibe/<effort-id>/orchestration-round-<NN>/ in the project home (local
+process records, gitignored in the home repo). The current round comes from
+Vibe Mode's state.md. The project home is discovered upward from `.vibe/config.toml`;
+repository membership uses the pair layout (`repos/<repo-name>/`) and
+configured worktree root. Attempt numbers are allocated across every round
+directory so a (role, item) stem never reuses an attempt. The progress panel
+reads the effort concurrency budget from state.md. Delegations embed
+pair-specific role instructions from `.vibe/role-instructions/<repo-name>/`.
+The script prints only the delegation and report paths; it does not dispatch
+agents, compute a ticket graph, judge completion, write progress content,
+merge, commit, push, or know any project quality-gate command.
 """
 
 from __future__ import annotations
@@ -19,23 +24,33 @@ import fcntl
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
+
+sys.dont_write_bytecode = True
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 PROGRESS_ROOT = Path("progress/vibe")
 REPOS_ROOT = Path("repos")
-WORKTREES_ROOT = Path("worktrees")
-STAGES = ("implement", "rework")
+ROLE_INSTRUCTIONS_ROOT = Path(".vibe/role-instructions")
+DEFAULT_WORKTREE_ROOT = "repos/.worktrees"
 ROLES = {
     "implementer": ("IMPLEMENTER.md", "implementer"),
     "merger": ("MERGER.md", "merger"),
     "ticket-reviewer": ("TICKET-REVIEWER.md", "review-ticket"),
     "final-reviewer": ("FINAL-REVIEWER.md", "review-final"),
 }
-FINAL_ITEMS_BY_STAGE = {
-    "implement": ("initial", "cursor"),
-    "rework": ("incremental",),
-}
+DEFAULT_MAX_PARALLEL_AGENTS = 3
+MANUAL_SECTIONS = (
+    "Worktree and branch",
+    "Base and HEAD",
+    "Contract pointers",
+    "Repository operations",
+    "Scope pointers",
+    "Restated requirement",
+    "Verification duties",
+    "Completion criteria",
+)
 
 PROGRESS = """# Orchestration progress
 
@@ -45,26 +60,26 @@ Coordinator-only scheduling state. Link to durable ticket comments; do not copy 
 - Integration worktree:
 - Integration branch:
 - Change base SHA:
-- Concurrency cap:
+- Concurrency budget: {concurrency_cap}
+- Current round:
+- Round coordination ticket:
 - Ticket frontier:
 - Active dispatches:
 - Reviewed / merged SHAs:
 - Final-review SHA:
-- Cursor-review SHA:
-- Rework round:
 - User-confirmation state:
 - Red owners:
 - Next action:
 
 ## Dispatch log
 
-| Attempt | Stage | Role | Item | Delegation | Report | Reviewed SHA | Merged SHA | State |
+| Attempt | Round | Role | Item | Delegation | Report | Reviewed SHA | Merged SHA | State |
 |---|---|---|---|---|---|---|---|---|
 
-## Rework round ledger
+## Round work items
 
-| Item | Restated requirement | Disposition | Owner | Evidence | State |
-|---|---|---|---|---|---|
+| Item | Contract pointer | Owner | Evidence | State |
+|---|---|---|---|---|
 
 ## Reds
 
@@ -74,30 +89,19 @@ Coordinator-only scheduling state. Link to durable ticket comments; do not copy 
 
 DELEGATION = """# Delegation: {role} — {item} (attempt {attempt})
 
-- Stage: {stage}
-- Role manual (absolute): {role_manual}
-- Progress (absolute): {progress}
-- Report (absolute): {report}
+- Round: {round}
+- Role manual: {role_manual}
+- Progress: {progress}
+- Report: {report}
 
 ## Item
 
 {item}
 
-## Worktree and branch
+{manual_sections}
+## Custom instructions
 
-## Base and HEAD
-
-## Contract pointers
-
-## Repository operations
-
-## Scope pointers
-
-## Restated requirement
-
-## Verification duties
-
-## Completion criteria
+{custom_instructions}
 """
 
 
@@ -107,6 +111,40 @@ class Refused(Exception):
 
 def slash(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")
+
+
+def state_max_parallel_agents(state_path: Path) -> int:
+    try:
+        text = state_path.read_text(encoding="utf-8")
+    except OSError:
+        return DEFAULT_MAX_PARALLEL_AGENTS
+    match = re.search(r"(?m)^max_parallel_agents:\s*([0-9]+)\s*$", text)
+    if match is None:
+        return DEFAULT_MAX_PARALLEL_AGENTS
+    value = int(match.group(1))
+    return value if value > 0 else DEFAULT_MAX_PARALLEL_AGENTS
+
+
+def state_round(state_path: Path) -> int:
+    try:
+        text = state_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Refused(f"cannot read {state_path}") from exc
+    match = re.search(r"(?m)^round:\s*([0-9]+)\s*$", text)
+    if match is None:
+        raise Refused(f"missing round in {state_path}; record the round in Vibe Mode's state.md")
+    return int(match.group(1))
+
+
+def render_custom_instructions(home: Path, pair_name: str, role_file: str) -> str:
+    instruction_path = home / ROLE_INSTRUCTIONS_ROOT / pair_name / role_file
+    instruction_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        instruction_path.touch(exist_ok=False)
+    except FileExistsError:
+        pass
+    text = instruction_path.read_text(encoding="utf-8").strip()
+    return f"### {role_file}\n\n{text}" if text else "(none)"
 
 
 def require_git_root() -> Path:
@@ -130,15 +168,11 @@ def git_output(*args: str) -> str:
 def project_home() -> Path:
     cwd = Path.cwd().resolve()
     for candidate in (cwd, *cwd.parents):
-        if (
-            (candidate / "changes").is_dir()
-            and (candidate / "specs").is_dir()
-            and (candidate / REPOS_ROOT).is_dir()
-        ):
+        if (candidate / ".vibe" / "config.toml").is_file():
             return candidate
     raise Refused(
-        "cannot locate the project home (changes/, specs/, and repos/ required) from the "
-        "current directory; run inside the project home or one of its code worktrees"
+        "cannot locate the project home: .vibe/config.toml not found in "
+        f"{cwd} or any parent directory"
     )
 
 
@@ -146,18 +180,30 @@ def load_repos(home: Path) -> list[dict]:
     root = home / REPOS_ROOT
     result: list[dict] = []
     for path in sorted(root.iterdir(), key=lambda item: item.name):
-        if path.is_dir() and (path / ".git").exists():
-            name = path.name
-            result.append(
-                {
-                    "name": name,
-                    "repo": path.resolve(),
-                    "worktrees": (home / WORKTREES_ROOT).resolve(),
-                }
-            )
+        if path.is_dir() and not path.name.startswith(".") and (path / ".git").exists():
+            result.append({"name": path.name, "repo": path.resolve()})
     if not result:
-        raise Refused(f"no repository checkouts found under {root} (expected repos/<pair-name>/)")
+        raise Refused(f"no repository checkouts found under {root} (expected repos/<repo-name>/)")
     return result
+
+
+def configured_worktree_root(home: Path) -> Path:
+    fallback = (home / DEFAULT_WORKTREE_ROOT).resolve()
+    config_path = home / ".vibe" / "config.toml"
+    if not config_path.is_file():
+        return fallback
+    try:
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return fallback
+    section = data.get("worktree") if isinstance(data, dict) else None
+    value = section.get("root") if isinstance(section, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return fallback
+    root = Path(value)
+    if root.is_absolute() or ".." in root.parts:
+        return fallback
+    return (home / root).resolve()
 
 
 def require_repo(home: Path, repos: list[dict]) -> dict:
@@ -166,7 +212,7 @@ def require_repo(home: Path, repos: list[dict]) -> dict:
         root = repo["repo"]
         if cwd == root or root in cwd.parents:
             return repo
-    worktrees_root = (home / WORKTREES_ROOT).resolve()
+    worktrees_root = configured_worktree_root(home)
     if cwd == worktrees_root or worktrees_root in cwd.parents:
         relative = cwd.relative_to(worktrees_root)
         dirname = relative.parts[0] if relative.parts else ""
@@ -174,8 +220,9 @@ def require_repo(home: Path, repos: list[dict]) -> dict:
         if matches:
             return max(matches, key=lambda repo: len(repo["name"]))
     raise Refused(
-        "current Git worktree is not under a known repository checkout or worktrees root "
-        f"(expected repos/<pair-name>/ or worktrees/<pair-name>--<branch>/ under {home})"
+        "current Git worktree does not belong to a repository pair under "
+        f"{home / REPOS_ROOT}/<repo-name>/ or the configured worktree root {worktrees_root}; "
+        "check .vibe/config.toml [worktree] root"
     )
 
 
@@ -227,63 +274,91 @@ def resolve_effort(home: Path, explicit: str | None) -> str:
     )
 
 
-def orchestration_base(args: argparse.Namespace) -> Path:
-    home = project_home()
-    require_repo(home, load_repos(home))
+def round_dir_name(number: int) -> str:
+    return f"orchestration-round-{number:02d}"
+
+
+def effort_root_dir(args: argparse.Namespace, home: Path) -> Path:
     effort = resolve_effort(home, getattr(args, "effort", None))
-    return home / PROGRESS_ROOT / effort / "orchestration"
+    return home / PROGRESS_ROOT / effort
+
+
+def attempt_dirs(effort_root: Path) -> list[Path]:
+    dirs: list[Path] = []
+    if effort_root.is_dir():
+        for path in sorted(effort_root.iterdir(), key=lambda item: item.name):
+            if path.is_dir() and re.fullmatch(r"orchestration-round-\d{2,}", path.name):
+                dirs.append(path / "delegations")
+    return dirs
 
 
 def init(args: argparse.Namespace) -> int:
     require_git_root()
-    base = orchestration_base(args)
-    progress = base / "progress.md"
+    home = project_home()
+    require_repo(home, load_repos(home))
+    effort_root = effort_root_dir(args, home)
+    state_path = effort_root / "state.md"
+    number = state_round(state_path)
+    round_base = effort_root / round_dir_name(number)
+    progress = round_base / "progress.md"
     if progress.exists():
         raise Refused(f"refusing to overwrite existing {progress}")
-    for stage in STAGES:
-        (base / stage / "delegations").mkdir(parents=True, exist_ok=True)
-        (base / stage / "reports").mkdir(parents=True, exist_ok=True)
-    progress.write_text(PROGRESS, encoding="utf-8")
+    budget = state_max_parallel_agents(state_path)
+    round_base.mkdir(parents=True, exist_ok=True)
+    progress.write_text(
+        PROGRESS.format(concurrency_cap=f"{budget} (from state.md)"),
+        encoding="utf-8",
+    )
     print(f"init: created {progress}")
     return 0
 
 
 def delegate(args: argparse.Namespace) -> int:
     require_git_root()
-    base = orchestration_base(args)
-    progress = base / "progress.md"
+    home = project_home()
+    repo = require_repo(home, load_repos(home))
+    effort_root = effort_root_dir(args, home)
+    state_path = effort_root / "state.md"
+    number = state_round(state_path)
+    round_base = effort_root / round_dir_name(number)
+    progress = round_base / "progress.md"
     if not progress.is_file():
-        raise Refused(f"missing {progress}; run init in the integration worktree first")
+        raise Refused(
+            f"missing {progress}; run init in the integration worktree first"
+        )
 
     role_file, prefix = ROLES[args.role]
-    item = args.item.strip()
-    if not item:
-        raise Refused("--item must not be empty")
-    if args.role == "final-reviewer" and item not in FINAL_ITEMS_BY_STAGE[args.stage]:
-        allowed = ", ".join(FINAL_ITEMS_BY_STAGE[args.stage])
-        raise Refused(f"{args.stage} final-reviewer --item must be one of: {allowed}")
+    if args.role == "final-reviewer":
+        if args.item is not None:
+            raise Refused("final-reviewer takes no --item")
+        item = "round final review"
+        stem = prefix
+    else:
+        item = (args.item or "").strip()
+        if not item:
+            raise Refused("--item is required for this role")
+        slug = slash(item)
+        if not slug or slug in {".", ".."}:
+            raise Refused(f"cannot derive a safe file name from --item {item!r}")
+        stem = f"{prefix}-{slug}"
 
-    slug = slash(item)
-    if not slug or slug in {".", ".."}:
-        raise Refused(f"cannot derive a safe file name from --item {item!r}")
-
-    stage_base = base / args.stage
-    delegations = stage_base / "delegations"
-    reports = stage_base / "reports"
+    delegations = round_base / "delegations"
+    reports = round_base / "reports"
     delegations.mkdir(parents=True, exist_ok=True)
     reports.mkdir(parents=True, exist_ok=True)
 
-    stem = f"{prefix}-{slug}"
     pattern = re.compile(rf"^{re.escape(stem)}-a(\d+)\.md$")
-    delegation_dirs = [base / stage / "delegations" for stage in STAGES]
-    delegation_dirs.append(base / "delegations")  # Preserve attempt numbers from the pre-stage layout.
+    delegation_dirs = attempt_dirs(effort_root)
     role_manual = (SKILL_DIR / "reference" / role_file).resolve()
     if not role_manual.is_file():
         raise Refused(f"missing role manual {role_manual}")
 
-    # Serialize allocation across stage directories so concurrent delegations
-    # cannot reuse a global attempt or overwrite each other's handoff.
-    with (base / ".delegate.lock").open("a+", encoding="utf-8") as allocation_lock:
+    custom_instructions = render_custom_instructions(home, repo["name"], role_file)
+    manual_sections = "\n".join(f"## {section}\n" for section in MANUAL_SECTIONS)
+
+    # Serialize allocation across every round directory so concurrent
+    # delegations cannot reuse a global attempt or overwrite each other's handoff.
+    with (effort_root / ".orchestration.lock").open("a+", encoding="utf-8") as allocation_lock:
         fcntl.flock(allocation_lock, fcntl.LOCK_EX)
         attempts = [
             int(match.group(1))
@@ -303,10 +378,12 @@ def delegate(args: argparse.Namespace) -> int:
                         role=args.role,
                         item=item,
                         attempt=attempt,
-                        stage=args.stage,
+                        round=number,
                         role_manual=role_manual,
                         progress=progress.resolve(),
                         report=report.resolve(),
+                        manual_sections=manual_sections,
+                        custom_instructions=custom_instructions,
                     )
                 )
         except FileExistsError as exc:
@@ -321,23 +398,42 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="orchestration.py",
         description=(
-            "Create orchestration state and delegation skeletons under project home "
-            "progress/vibe/<effort-id>/orchestration. Run from the root of an integration "
-            "Git worktree under project home repos/<pair-name>/ or worktrees/<pair-name>--<branch>/."
+            "Create per-round orchestration state and delegation skeletons under project home "
+            "progress/vibe/<effort-id>/orchestration-round-<NN>/. Run from the root of an "
+            "integration Git worktree belonging to a project home repository pair under "
+            "repos/<repo-name>/; worktree membership is resolved from the configured worktree root."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     setup = sub.add_parser(
         "init",
-        help="create progress.md and implement/rework delegation/report directories under the effort",
+        help=(
+            "create the current round's orchestration-round-<NN>/progress.md with the "
+            "concurrency budget read from state.md"
+        ),
     )
-    setup.add_argument("--effort", help="vibe effort id under progress/vibe (default: infer from integration branch and state)")
+    setup.add_argument(
+        "--effort",
+        help="vibe effort id under progress/vibe (default: infer from integration branch and state)",
+    )
     setup.set_defaults(func=init)
-    alloc = sub.add_parser("delegate", help="allocate the next attempt, create the delegation skeleton, and name the paired report path")
-    alloc.add_argument("--stage", required=True, choices=STAGES)
+    alloc = sub.add_parser(
+        "delegate",
+        help=(
+            "allocate the next attempt for the current round, generate the delegation template "
+            "with pair-specific role instructions from .vibe/role-instructions/<repo-name>/, "
+            "and name the paired report path"
+        ),
+    )
     alloc.add_argument("--role", required=True, choices=sorted(ROLES))
-    alloc.add_argument("--item", required=True, help="ticket number, task, or final-review kind")
-    alloc.add_argument("--effort", help="vibe effort id under progress/vibe (default: infer from integration branch and state)")
+    alloc.add_argument(
+        "--item",
+        help="ticket id for implementer, ticket-reviewer, or merger; omit for final-reviewer",
+    )
+    alloc.add_argument(
+        "--effort",
+        help="vibe effort id under progress/vibe (default: infer from integration branch and state)",
+    )
     alloc.set_defaults(func=delegate)
     args = parser.parse_args(argv)
     try:

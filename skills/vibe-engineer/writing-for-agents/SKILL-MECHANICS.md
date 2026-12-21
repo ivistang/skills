@@ -1,6 +1,6 @@
 # Skill mechanics
 
-The skill-specific branch of [`writing-for-agents`](SKILL.md): what changes when the document is a skill (frontmatter, the invocation choice, and router skills). Everything else about writing it is the universal reference in `SKILL.md`.
+The skill-specific branch of [`writing-for-agents`](SKILL.md): what changes when the document is a skill (frontmatter, invocation, calling other skills, instruction style, and router skills). Everything else about writing it is the universal reference in `SKILL.md`.
 
 ## Invocation
 
@@ -12,6 +12,16 @@ Two choices, trading the two loads:
 Pick model-invocation only when the agent must reach the skill on its own, or another skill must. If it only ever fires by hand, make it user-invoked and pay no context load.
 
 Shared reference that two user-invoked skills both need can live in neither: with no descriptions, neither can fire the other. Push it to a plain file outside the skill system: external reference any skill can point at.
+
+## Calling other skills
+
+Describe the work and its completion criterion, then load the skill directly: `Load the ticket-tracker skill` — not a wrapped call like `call the ticket-tracker skill to append a comment`. The loaded skill supplies the commands and method. Once a skill is loaded, later steps do not repeat its routing (`ticket operations go through ticket-tracker`): the loaded skill's instructions are the single source for how its operations run.
+
+## Instruction style
+
+- **State the action, not ownership.** Name the actor only where a step needs it (`The coordinator records...`); drop ownership and authority labels (`owns...`, `is the reviewer's responsibility`, `has authority to...`) that add no behavior. Where authority is a real boundary, state the allowed or forbidden action instead.
+- **One term, one meaning.** Define each coined term at first use and reuse the same word everywhere; drifting synonyms read as different things.
+- **Unambiguous instructions.** Each instruction names the exact action, its inputs, and a checkable completion criterion. Replace vague qualifiers (`appropriately`, `as needed`, `relevant`) and ambiguous referents (`it`, `the current one`) with the concrete object or rule.
 
 ## Splitting by invocation
 

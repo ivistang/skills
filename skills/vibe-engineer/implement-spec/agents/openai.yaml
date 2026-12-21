@@ -1,5 +1,5 @@
 interface:
   display_name: "Implement Spec"
-  short_description: "Implement a spec change or ticket graph with per-ticket proof and a final review."
+  short_description: "Implement one round from a published round coordination ticket: per-ticket proof loop, final review, local freshness verification, and branch push."
 policy:
   allow_implicit_invocation: false

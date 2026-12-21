@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Initialize the project-local qmd index and collection config."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.dont_write_bytecode = True
+
+try:
+    import yaml
+except ImportError:
+    raise SystemExit(
+        "qmd-init: PyYAML is required; install it for this python3 "
+        "(for example `python3 -m pip install pyyaml`)"
+    )
+
+GITIGNORE_ENTRY = ".qmd/"
+COLLECTIONS: dict[str, dict[str, Any]] = {
+    "idea": {
+        "dir": "notes/idea",
+        "ignore": ["README.md"],
+    },
+    "research": {
+        "dir": "notes/research",
+        "ignore": ["README.md"],
+    },
+    "domains": {
+        "dir": "domains",
+        "ignore": ["README.md"],
+    },
+    "specs": {
+        "dir": "specs",
+        "ignore": ["README.md"],
+    },
+    "kb": {
+        "dir": "runbook/kb",
+        "ignore": ["README.md"],
+    },
+    "lessons": {
+        "dir": "runbook/lessons",
+        "ignore": ["README.md"],
+    },
+}
+LEGACY_COLLECTIONS = ("runbook", "notes")
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"qmd-init: {message}")
+
+
+def run_qmd(root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["qmd", *args], cwd=root, capture_output=True, text=True)
+
+
+def ensure_gitignore(root: Path, dry_run: bool) -> bool:
+    path = root / ".gitignore"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if GITIGNORE_ENTRY in {line.strip() for line in text.splitlines()}:
+        return False
+    if not dry_run:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        path.write_text(text + GITIGNORE_ENTRY + "\n", encoding="utf-8")
+    return True
+
+
+def configure_collections(root: Path, directories: dict[str, Path]) -> list[str]:
+    config_path = root / ".qmd" / "index.yml"
+    try:
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as error:
+        fail(f"cannot read {config_path}: {error}")
+    if not isinstance(data, dict):
+        fail(f"{config_path}: expected a YAML mapping")
+    collections = data.get("collections")
+    if collections is None:
+        collections = {}
+    if not isinstance(collections, dict):
+        fail(f"{config_path}: collections must be a YAML mapping")
+
+    actions: list[str] = []
+    for name in LEGACY_COLLECTIONS:
+        if name in collections:
+            del collections[name]
+            actions.append(f"removed legacy collection {name}")
+    for name, directory in directories.items():
+        entry = collections.get(name)
+        if entry is None:
+            entry = {}
+        if not isinstance(entry, dict):
+            fail(f"{config_path}: collections.{name} must be a YAML mapping")
+        desired = {
+            "path": str(directory),
+            "pattern": "**/*.md",
+            "ignore": list(COLLECTIONS[name]["ignore"]),
+        }
+        if any(entry.get(key) != value for key, value in desired.items()):
+            entry.update(desired)
+            collections[name] = entry
+            actions.append(f"configured collection {name} at {directory}")
+    if actions:
+        data["collections"] = collections
+        config_path.write_text(
+            yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
+        )
+    return actions
+
+
+def verify_collection(root: Path, name: str, directory: Path) -> None:
+    expected = directory.resolve()
+    result = run_qmd(root, ["collection", "show", name])
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or "collection not found"
+        fail(f"cannot verify collection {name!r}: {detail}")
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("Path:"):
+            continue
+        path_text = stripped.split("Path:", 1)[1].strip()
+        actual_path = Path(path_text)
+        actual = actual_path.resolve() if actual_path.is_absolute() else (root / actual_path).resolve()
+        if actual != expected:
+            fail(f"collection {name!r} points at {actual}, expected {expected}")
+        return
+    fail(f"cannot verify collection {name!r}: no Path in qmd collection show output")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Initialize the project-local qmd index and preconfigure its idea, "
+            "research, domains, specs, kb, and lessons collections."
+        ),
+        epilog=(
+            "Runs qmd init when the project-local .qmd index is missing, keeps .qmd/ in "
+            "the project-home .gitignore, writes the idea, research, domains, specs, kb, "
+            "and lessons collections into .qmd/index.yml with README.md ignored, removes the legacy "
+            "runbook and notes collections, refreshes the index with qmd update, and "
+            "verifies every collection path. The command is idempotent and skips with a "
+            "message when the qmd CLI is unavailable."
+        ),
+    )
+    parser.add_argument("--root", default=".", help="project home root (default: current directory)")
+    parser.add_argument("--dry-run", action="store_true", help="print planned actions without running qmd")
+    args = parser.parse_args(argv)
+
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        fail(f"project home root does not exist: {root}")
+    directories = {
+        name: root / spec["dir"]
+        for name, spec in COLLECTIONS.items()
+    }
+    for name, directory in directories.items():
+        if not directory.is_dir():
+            fail(f"{COLLECTIONS[name]['dir']} directory does not exist: {directory}; run bootstrap_dirs.py first")
+    if args.dry_run:
+        print(f"would ensure project-local qmd index: {root / '.qmd'}")
+        for name in LEGACY_COLLECTIONS:
+            print(f"would remove legacy collection if present: {name}")
+        for name, directory in directories.items():
+            ignore = COLLECTIONS[name]["ignore"]
+            suffix = f" (ignore {', '.join(ignore)})" if ignore else ""
+            print(f"would configure collection: {name} -> {directory}{suffix}")
+        print("would run qmd update and verify the collection paths")
+        print(f"would ensure gitignore entry: {GITIGNORE_ENTRY}")
+        return 0
+    if shutil.which("qmd") is None:
+        print("qmd-init: qmd CLI not found; skipped qmd index and collection initialization")
+        return 0
+
+    local_config = root / ".qmd" / "index.yml"
+    if not local_config.is_file():
+        result = run_qmd(root, ["init"])
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or "qmd init failed"
+            fail(detail)
+        print(f"project-local index: {root / '.qmd'}")
+
+    for action in configure_collections(root, directories):
+        print(f"config: {action}")
+    if ensure_gitignore(root, dry_run=False):
+        print(f"gitignore: added {GITIGNORE_ENTRY}")
+    result = run_qmd(root, ["update"])
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or "qmd update failed"
+        fail(detail)
+    for name, directory in directories.items():
+        verify_collection(root, name, directory)
+        print(f"collection: {name} ({directory})")
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("Indexed:", "✓ All collections")):
+            print(stripped)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
