@@ -6,7 +6,7 @@ At entry, load `ticket-tracker`, `disposition`, and `implement-spec`; load `inte
 
 Implement is one loop: determine approved scope, plan and publish its ticket graph, execute that graph with `implement-spec`, and handle the result. The first and later iterations differ only in how their scope is obtained.
 
-When a failure class recurs or before repeating a known failure, load the `lesson` skill: consult the current effort's lessons and runbook lessons, and record recurring failure classes in the effort lesson ledger. Recording and consulting never edit product code, specs, verifier files, or runbook lessons. Pending lessons carry to `retro`, which alone resolves and persists them.
+When a failure class recurs or before repeating a known failure, follow [LESSONS.md](LESSONS.md): consult the current effort's lessons (`lesson-list`) and runbook lessons (`lessons` QMD collection via `project-docs`, or `rg runbook/lessons/`), and record recurring failure classes with `vibe_state.py lesson-add`. Recording and consulting never edit product code, specs, verifier files, or runbook lessons. Pending lessons carry to `retro`, which alone resolves and persists them.
 
 ## Rounds
 

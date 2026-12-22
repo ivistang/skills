@@ -6,7 +6,7 @@ State is a local scheduling pointer kept in the project home at `progress/vibe/`
 <project-home>/progress/vibe/<effort-id>/
   state.md        # effort identity, change pointer, stage, round, status, pointers, history
   candidates.md   # candidate registry: intake, dispositions, exits, and blocked_by
-  lessons.json    # lesson ledger owned by the lesson skill
+  lessons.json    # effort lesson ledger managed by vibe_state.py lesson-* commands
   retro.json      # retro candidates with completed/rejected dispositions (retro stage)
   hooks.log       # webhook delivery log (last line reported by show/status)
 ```
@@ -127,5 +127,5 @@ State, the candidate registry, and the lesson ledger are local workflow records;
 - `vibe_state.py prune` removes every effort whose `stage` is `done`. Run it after the post-archive retro closes the workflow or when tidying completed workflows.
 - `vibe_state.py remove --change <change>` removes one state directory only when `stage` is `done`. Use `--force` for an abandoned workflow, a tracked change switching to wayfinder, or to discard local state; remove deletes the effort's local lesson ledger with the state directory. A discarded state can be recreated later only by an explicit new `init --change <change>`.
 - `vibe_state.py rename --old <old> --new <new>` updates a tracked change pointer when the change stage renames the change directory; it does not move the state directory or its lesson/retro files, and records the rename in history.
-- During `retro`, `vibe_state.py retro-add/list/resolve` records candidates and their `completed` or `rejected` dispositions; the lesson skill resolves pending lessons and checks the runbook. `done` is refused while any retro candidate is pending; before closing, the lesson skill's `pending` gate for this change and `runbook-check` must pass. After all are resolved, the user must explicitly confirm closing with `--confirm-done`.
+- During `retro`, `vibe_state.py retro-add/list/resolve` records candidates and their `completed` or `rejected` dispositions, and `vibe_state.py lesson-list/resolve` resolves pending lessons per [LESSONS.md](LESSONS.md). `set --stage done --confirm-done` refuses to close while any retro candidate or lesson for this effort is pending or while `lesson-runbook-check` fails; after all pass, the user must explicitly confirm closing.
 - `progress/vibe/` is local workflow state, not handed off or retained by the `scratch` skill. Never copy it as product evidence; durable conclusions belong in tickets, PRs, specs, verifier files, or runbook lessons.
