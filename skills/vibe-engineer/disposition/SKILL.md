@@ -35,7 +35,7 @@ Summary: <one-sentence candidate summary>
 | Outcome | Exit | Destination | Follow-up |
 |---|---|---|---|
 | `deferred bug` | `issue:#<n>` | Gitea issue via `gitea-cli` with label `bug` and a self-contained body carrying the summary and repro/evidence | todo awaiting adoption as a change source |
-| `deferred enhancement` | `idea:<file-name>` | Idea file `notes/idea/YYYY-MM-DD-<slug>.md` (template, `description:` field, and dedup search rules in the `project-docs` skill): self-contained; several enhancements may combine into one idea or one may split into several; no source, change, or candidate pointers; a human owns `ROADMAP.md` | explored via the vibe-mode `change` stage into a change |
+| `deferred enhancement` | `idea:<file-name>` | Idea file `notes/idea/YYYY-MM-DD-<slug>.md` (date-prefix naming rule in `project-docs`): self-contained; several enhancements may combine into one idea or one may split into several; no source, change, or candidate pointers; a human owns `ROADMAP.md` | explored via the vibe-mode `change` stage into a change |
 | `wontfix enhancement` | `out-of-scope:<path>` | `out-of-scope/<concept>.md` ([reference/OUT-OF-SCOPE.md](reference/OUT-OF-SCOPE.md)) | — |
 | `wontfix bug` | `issue:#<n>` or `none` | Close the existing issue via `gitea-cli`; when no issue exists, create none | — |
 
