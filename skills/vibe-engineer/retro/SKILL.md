@@ -33,7 +33,7 @@ Look for concrete candidates in these categories, each supported by an evidence 
 Each candidate has exactly one primary destination. Never route skill edits through a project ticket, spec change, or archive.
 
 - **Repository structure** → `repo-verifier` guard action: add or update a code guard, rule document, or surface index. Follow `repo-verifier`'s adding/maintaining rules and prove the guard can fail.
-- **Project documentation** → the owning repository document (`CODING_STANDARDS.md`, domain/architecture docs, `docs/`, AGENTS instructions) through the repository's normal documentation flow; keep it separate from skill edits.
+- **Project documentation** → the owning repository document (`CODING_STANDARDS.md`, domain/architecture docs, `docs/`, AGENTS instructions) through the repository's normal documentation flow; keep it separate from skill edits. (Stored in `retro.json` as `destination: project-docs`, a label unrelated to the `project-docs` lookup skill.)
 - **Agent-environment skills** → direct skill maintenance: edit the affected `.zcode/skills/**` `SKILL.md`, reference, or script using the `writing-for-agents` skill. Do not create a ticket, spec change, or archive entry for a skill improvement, and do not mix skill files with project artifacts. Validate references/scripts and report the changed paths.
 
 Mechanical violations get a guard instead of a prose rule. A judgment rule goes to the owning standards document. A skill step that only repeats an existing authority should point to that authority instead.
@@ -41,7 +41,7 @@ Mechanical violations get a guard instead of a prose rule. A judgment rule goes 
 ## Admission and deduplication
 
 - Do not duplicate an existing verifier, rule document, skill instruction, pending lesson, or runbook lesson.
-- Mark a candidate as lesson-worthy when the same failure class occurred at least twice with independent evidence and is worth encoding as a guard, rule, or runbook lesson; the calling workflow loads the `lesson` skill and records it in the single lesson ledger. Do not keep a separate retro lesson backlog.
+- Mark a candidate as lesson-worthy when the same failure class occurred at least twice with independent evidence and is worth encoding as a guard, rule, or runbook lesson. In vibe-mode, the caller records it with `vibe_state.py lesson-add` in the effort lesson ledger (rules in `vibe-mode/reference/LESSONS.md`) rather than duplicating it as a retro candidate; outside vibe-mode, report it as a normal retro candidate carrying both occurrence pointers. Do not keep a separate retro lesson backlog.
 - A single occurrence can still be proposed as a normal repository change or skill edit when the user judges the fix worthwhile; it does not enter the lesson ledger merely because retro found it.
 
 ## Report
