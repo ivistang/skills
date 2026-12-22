@@ -19,7 +19,7 @@ Stage changes follow the forward edges of the graph, except `implement → chang
 
 - `implement → integrating`: the user confirms no new round is needed and the change is ready; durable local final-review and final-freshness evidence exists on the exact delivered HEAD, and that HEAD is pushed; no candidate is `pending`, every `deferred` candidate has an exit, and every `current` candidate has a ticket exit. The script enforces the candidate gates.
 - `integrating → retro`: the PR is merged; actual-main verification, archive commit, source issue disposition, retention, and cleanup are reported.
-- `retro → done`: no retro candidate and no lesson are pending, the runbook lesson check passes, and the user confirms with `--confirm-done`.
+- `retro → done`: no retro candidate and no lesson are pending, the runbook lesson check passes, and the user confirms with `--confirm-done`. The script enforces all three.
 
 ## Interruptions
 

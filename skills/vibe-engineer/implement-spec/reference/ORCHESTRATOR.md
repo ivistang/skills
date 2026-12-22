@@ -48,7 +48,7 @@ Always:
 - Every in-flight work item maps to a ticket. Implementation tickets carry approved implementation scope; the approved plan normally supplies them, and a blocking pre-existing defect adds one self-contained implementation ticket to the current round. Fix tickets carry later repairs and a self-contained one-sentence defect restatement with their own acceptance criteria; they have no Decomposition comment and still receive Pre-merge review and Merge verification.
 - A local gate or acceptance red blocks push and merge; a pre-existing status, a pending candidate, or a PR note does not waive it.
 - AC numbering stays stable: additions take the next number; a replaced or cancelled AC is explained in the Contract decision.
-- At round start, load the `lesson` skill and read the effort's lesson list; when a lesson matches a work item, pass its pointer in that delegation. When a failure class recurs or before repeating a known failure, consult the runbook lessons and record the occurrence pointers in the effort ledger; lesson resolution stays in retro.
+- At round start, list the effort's pending lessons with `vibe_state.py lesson-list --change <change> --status pending` and search durable runbook lessons through the `lessons` QMD collection (`project-docs` skill) or `rg` over `runbook/lessons/`; pass matching lesson IDs or file paths in each delegation's Lesson pointers. When a failure class recurs or before repeating a known failure, record its occurrence pointers with `vibe_state.py lesson-add` per [vibe-mode/reference/LESSONS.md](../../vibe-mode/reference/LESSONS.md); lesson resolution stays in retro.
 
 ## Contract drift and shared guards
 
@@ -86,7 +86,7 @@ A round closes when all of these hold:
 - the final HEAD has a passing Final review whose exact SHA is durable on the round coordination ticket, and the final freshness barrier names that HEAD and its upstream main SHA;
 - the final HEAD is pushed;
 - every unexecuted finding is recorded as a pending candidate;
-- every qualifying recurring failure class observed in the round is recorded in the effort lesson ledger through the `lesson` skill; pending lessons carry to retro;
+- every qualifying recurring failure class observed in the round is recorded in the effort lesson ledger with `vibe_state.py lesson-add`; pending lessons carry to retro;
 - durable ticket records let the next round or the `integrating` handoff proceed without local reports.
 
 If an item is missing, record its owner and next action in `progress.md`. Retention, worktree cleanup, archive, and post-merge cleanup belong to `integrating`.

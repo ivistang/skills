@@ -27,7 +27,7 @@ Each delegation carries pointers and run-specific content for one run; the role 
 - **Worktree and branch**: the absolute worktree path, branch, and repository for the run; the dispatch prompt repeats the worktree path.
 - **Base and HEAD**: the exact base SHA and HEAD SHA for this run; for a final review, the review base and reviewed HEAD.
 - **Contract pointers**: the change proposal, design, complete target specs, numbered tasks, and the ticket body with its numbered acceptance criteria (for a fix ticket, the body restatement and its own acceptance criteria). Name the specific ticket comments the role must read by kind and slug.
-- **Lesson pointers**: current effort lesson records or relevant runbook lessons for this work item, or `none`; the role loads the `lesson` skill when a pointer applies.
+- **Lesson pointers**: relevant runbook lesson file paths under project-home `runbook/lessons/` (absolute paths, so worktree-bound roles can read them directly) and/or matching effort lesson IDs from `vibe_state.py lesson-list` for this work item, or `none`; the role reads those files or runs `lesson-list` directly without loading a skill.
 - **Repository operations**: pointers to the repository's documented development, testing, coding-standards, commit, and merge rules for this run; the coordinator's shared-guard or root-config approval pointer when the run touches one.
 - **Scope pointers**: the diff range, source areas, and acceptance criteria under this run.
 - **Restated requirement**: for a fix ticket dispatch, the pointer to the ticket body's defect restatement; for an implementation ticket dispatch, the pointer to the approved ticket body.

@@ -1095,6 +1095,20 @@ def cmd_set(args: argparse.Namespace) -> None:
                 fail(
                     f"{len(pending)} retro candidate(s) are still pending; complete the modification or reject it before closing to done"
                 )
+            open_lessons = [
+                lesson
+                for lesson in load_lessons(lessons_path(home, effort))
+                if lesson.get("status") == "pending"
+            ]
+            if open_lessons:
+                fail(
+                    f"{len(open_lessons)} lesson(s) are still pending; resolve them with lesson-resolve before closing to done"
+                )
+            runbook_problems = runbook_issues(home, date.today())
+            if runbook_problems:
+                fail(
+                    f"runbook lesson check failed ({len(runbook_problems)} issue(s)); run lesson-runbook-check and fix the entries before closing to done"
+                )
             if not args.confirm_done:
                 fail(
                     "retro -> done requires explicit user confirmation after the retrospective; rerun with --confirm-done after the user confirms"
@@ -1885,6 +1899,12 @@ def print_state_projection(
         "waiting_reason",
     ):
         print(f"{key}: {fields.get(key, '(none)')}")
+    pending_lesson_count = sum(
+        1
+        for lesson in load_lessons(lessons_path(home, effort))
+        if lesson.get("status") == "pending"
+    )
+    print(f"pending_lessons: {pending_lesson_count}")
     entries = parse_pointer_entries(body)
     if entries:
         print("pointers:")
@@ -2104,6 +2124,402 @@ def cmd_retro_resolve(args: argparse.Namespace) -> None:
     candidate["resolved_at"] = date.today().isoformat()
     save_retro(path, candidates)
     print(f"retro: {fields['change']} [effort={effort}] #{args.id} {args.status}: {resolution}")
+
+
+LESSON_LEDGER_NAME = "lessons.json"
+RUNBOOK_LESSONS = Path("runbook/lessons")
+LESSON_LIMIT_EFFORT = 3
+LESSON_LIMIT_TOTAL = 5
+RUNBOOK_ACTIVE_LIMIT = 25
+RUNBOOK_REVIEW_DAYS = 90
+LESSON_STATUSES = ("pending", "encoded", "documented", "dismissed", "handed-off")
+LESSON_RESOLVE_STATUSES = ("encoded", "documented", "dismissed", "handed-off")
+LESSON_CANDIDATES = ("guard", "rule", "runbook")
+H1 = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+CJK = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+DATE_TEXT = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def lessons_path(home: Path, effort: str) -> Path:
+    return home / STATE_ROOT / effort / LESSON_LEDGER_NAME
+
+
+def load_lessons(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        fail(f"cannot read {path}: {error}")
+    lessons = data.get("lessons") if isinstance(data, dict) else None
+    if not isinstance(lessons, list) or any(not isinstance(item, dict) for item in lessons):
+        fail(f"{path}: expected a JSON object with a lessons list")
+    return lessons
+
+
+def save_lessons(path: Path, lessons: list[dict]) -> None:
+    atomic_write(
+        path, json.dumps({"lessons": lessons}, ensure_ascii=False, indent=2) + "\n"
+    )
+
+
+def lesson_single_line(value: str, label: str) -> str:
+    text = value.strip()
+    if not text:
+        fail(f"{label} must not be empty")
+    if "\n" in text or "\r" in text:
+        fail(f"{label} must be a single line")
+    return text
+
+
+def pending_lessons_for(home: Path, effort: str | None = None) -> list[dict]:
+    states = tracked_states(home)
+    names = [effort] if effort else sorted(states)
+    result: list[dict] = []
+    for name in names:
+        if name not in states:
+            continue
+        result.extend(
+            lesson
+            for lesson in load_lessons(lessons_path(home, name))
+            if lesson.get("status") == "pending"
+        )
+    return result
+
+
+def iter_lesson_targets(
+    home: Path, change: str | None, effort: str | None
+) -> list[tuple[str, str]]:
+    if change or effort:
+        effort_id, _, fields = resolve_target(home, change, effort)
+        return [(effort_id, fields.get("change", "(unknown)"))]
+    return [
+        (effort_id, fields.get("change", "(unknown)"))
+        for effort_id, (_, fields) in tracked_states(home).items()
+    ]
+
+
+def cmd_lesson_add(args: argparse.Namespace) -> None:
+    home = project_home()
+    effort, _, fields = resolve_target(home, args.change, args.effort)
+    title = lesson_single_line(args.title, "--title")
+    occurrences: list[str] = []
+    for item in args.occurrence or []:
+        pointer = lesson_single_line(item, "--occurrence")
+        if pointer not in occurrences:
+            occurrences.append(pointer)
+
+    path = lessons_path(home, effort)
+    lessons = load_lessons(path)
+    existing = next(
+        (
+            lesson
+            for lesson in lessons
+            if lesson.get("status") == "pending"
+            and str(lesson.get("title", "")).lower() == title.lower()
+        ),
+        None,
+    )
+    if existing is not None:
+        if existing.get("candidate") != args.candidate:
+            fail(
+                f"pending lesson #{existing.get('id')} exists with candidate "
+                f"{existing.get('candidate')!r}; use that candidate or resolve it first"
+            )
+        before = set(existing.get("occurrences", []))
+        added = [pointer for pointer in occurrences if pointer not in before]
+        if not added:
+            fail(f"pending lesson #{existing.get('id')} already has all of these occurrences")
+        existing.setdefault("occurrences", []).extend(added)
+        save_lessons(path, lessons)
+        print(
+            f"lesson: {fields.get('change')} [effort={effort}] #{existing.get('id')} updated "
+            f"({len(existing.get('occurrences', []))} occurrence(s))"
+        )
+        return
+
+    if len(occurrences) < 2:
+        fail(
+            "a lesson needs at least two distinct occurrence evidence pointers; "
+            "a single occurrence stays a normal ticket or defect record"
+        )
+
+    if len(pending_lessons_for(home, effort)) >= LESSON_LIMIT_EFFORT:
+        fail(
+            f"{fields.get('change')} [effort={effort}] already has {LESSON_LIMIT_EFFORT} "
+            "pending lessons; resolve or hand off one before adding another"
+        )
+    if len(pending_lessons_for(home)) >= LESSON_LIMIT_TOTAL:
+        fail(
+            f"global pending lessons reached {LESSON_LIMIT_TOTAL}; "
+            "resolve or hand off one before adding another"
+        )
+    next_id = max((int(lesson.get("id", 0)) for lesson in lessons), default=0) + 1
+    lessons.append(
+        {
+            "id": next_id,
+            "title": title,
+            "candidate": args.candidate,
+            "occurrences": occurrences,
+            "status": "pending",
+            "resolution": None,
+            "created_at": date.today().isoformat(),
+        }
+    )
+    save_lessons(path, lessons)
+    print(
+        f"lesson: {fields.get('change')} [effort={effort}] #{next_id} recorded "
+        f"({len(occurrences)} occurrence(s), candidate={args.candidate})"
+    )
+
+
+def cmd_lesson_list(args: argparse.Namespace) -> None:
+    home = project_home()
+    found = False
+    for effort, change in iter_lesson_targets(home, args.change, args.effort):
+        for lesson in load_lessons(lessons_path(home, effort)):
+            if args.status and lesson.get("status") != args.status:
+                continue
+            found = True
+            print(
+                f"{change} [effort={effort}] #{lesson.get('id')} [{lesson.get('status')}] "
+                f"{lesson.get('title')} candidate={lesson.get('candidate')} "
+                f"occurrences={len(lesson.get('occurrences', []))}"
+            )
+            if lesson.get("resolution"):
+                print(f"  resolution: {lesson.get('resolution')}")
+    if not found:
+        print("no lessons")
+
+
+def cmd_lesson_pending(args: argparse.Namespace) -> int:
+    home = project_home()
+    found = False
+    for effort, change in iter_lesson_targets(home, args.change, args.effort):
+        for lesson in load_lessons(lessons_path(home, effort)):
+            if lesson.get("status") != "pending":
+                continue
+            found = True
+            print(
+                f"{change} [effort={effort}] #{lesson.get('id')} {lesson.get('title')} "
+                f"candidate={lesson.get('candidate')} "
+                f"occurrences={len(lesson.get('occurrences', []))}"
+            )
+    if not found:
+        print("no pending lessons")
+        return 0
+    return 1
+
+
+def lesson_parse_date(value: object, label: str, issues: list[str]) -> date | None:
+    if not isinstance(value, str) or not DATE_TEXT.match(value):
+        issues.append(f"{label} must be a YYYY-MM-DD date")
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        issues.append(f"{label} must be a valid YYYY-MM-DD date")
+        return None
+
+
+def runbook_title(text: str) -> str | None:
+    match = FRONTMATTER.match(text)
+    body = text[match.end() :] if match else text
+    heading = H1.search(body)
+    return heading.group(1).strip() if heading else None
+
+
+def validate_runbook_entry(
+    path: Path, home: Path, today: date
+) -> tuple[list[str], str | None]:
+    issues: list[str] = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        return [f"cannot read: {error}"], None
+    if CJK.search(text):
+        issues.append("runbook lessons must be written in English")
+    match = FRONTMATTER.match(text)
+    if match is None:
+        return issues + ["missing frontmatter"], None
+    try:
+        data = yaml.load(match.group(1), Loader=FrontmatterLoader)
+    except yaml.YAMLError as error:
+        return issues + [f"invalid frontmatter: {yaml_error_text(error)}"], None
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return issues + ["frontmatter must be a mapping"], None
+    for required in ("areas", "verified_at", "verified_commit", "review_by", "source", "guard"):
+        if required not in data:
+            issues.append(f"missing frontmatter field {required}")
+    areas = data.get("areas")
+    if "areas" in data and (
+        not isinstance(areas, list)
+        or not areas
+        or any(not isinstance(item, str) or not item.strip() for item in areas)
+    ):
+        issues.append("areas must be a non-empty list of strings")
+    verified = (
+        lesson_parse_date(data.get("verified_at"), "verified_at", issues)
+        if "verified_at" in data
+        else None
+    )
+    review = (
+        lesson_parse_date(data.get("review_by"), "review_by", issues)
+        if "review_by" in data
+        else None
+    )
+    if verified and review:
+        if review <= verified:
+            issues.append("review_by must be after verified_at")
+        elif (review - verified).days > RUNBOOK_REVIEW_DAYS:
+            issues.append(
+                f"review_by must be within {RUNBOOK_REVIEW_DAYS} days of verified_at"
+            )
+    if verified and verified > today:
+        issues.append("verified_at cannot be in the future")
+    if review and review < today:
+        issues.append(f"review overdue since {review.isoformat()}")
+    commit = data.get("verified_commit")
+    if "verified_commit" in data and (
+        not isinstance(commit, str) or not (commit == "none" or SHA.match(commit))
+    ):
+        issues.append("verified_commit must be a commit SHA or 'none'")
+    source = data.get("source")
+    if "source" in data and (
+        not isinstance(source, str) or not source.strip() or "\n" in source or "\r" in source
+    ):
+        issues.append("source must be a non-empty single-line pointer")
+    guard = data.get("guard")
+    if "guard" in data:
+        if not isinstance(guard, str) or not guard.strip() or "\n" in guard or "\r" in guard:
+            issues.append("guard must be a path or 'none'")
+        elif guard != "none":
+            guard_path = Path(guard)
+            if guard_path.is_absolute() or ".." in guard_path.parts:
+                issues.append("guard must be a relative path inside the project home")
+            elif not (home / guard_path).exists():
+                issues.append(f"guard path does not exist: {guard}")
+    body = text[match.end() :]
+    title = runbook_title(text)
+    if not title:
+        issues.append("missing H1 failure class")
+    for heading in ("Check", "Action"):
+        content = section(body, heading)
+        if content is None:
+            issues.append(f"missing section: ## {heading}")
+        elif not content.strip():
+            issues.append(f"empty section: ## {heading}")
+    return issues, title
+
+
+def runbook_issues(home: Path, today: date) -> list[str]:
+    issues: list[str] = []
+    root = home / RUNBOOK_LESSONS
+    files: list[Path] = []
+    if root.is_dir():
+        files = sorted(
+            path
+            for path in root.iterdir()
+            if path.is_file() and path.suffix == ".md" and path.name != "README.md"
+        )
+    if len(files) > RUNBOOK_ACTIVE_LIMIT:
+        issues.append(
+            f"active runbook has {len(files)} lessons; budget is {RUNBOOK_ACTIVE_LIMIT}; "
+            "retire or merge one"
+        )
+    titles: dict[str, str] = {}
+    for path in files:
+        entry_issues, title = validate_runbook_entry(path, home, today)
+        for message in entry_issues:
+            issues.append(f"{RUNBOOK_LESSONS / path.name}: {message}")
+        if title:
+            key = " ".join(title.lower().split())
+            if key in titles:
+                issues.append(
+                    f"{RUNBOOK_LESSONS / path.name}: duplicate failure class with {titles[key]}"
+                )
+            else:
+                titles[key] = path.name
+    return issues
+
+
+def cmd_lesson_runbook_check(_args: argparse.Namespace) -> int:
+    home = project_home()
+    issues = runbook_issues(home, date.today())
+    if issues:
+        for issue in issues:
+            print(f"runbook issue: {issue}")
+        return 1
+    root = home / RUNBOOK_LESSONS
+    count = 0
+    if root.is_dir():
+        count = len(
+            [
+                path
+                for path in root.iterdir()
+                if path.is_file() and path.suffix == ".md" and path.name != "README.md"
+            ]
+        )
+    print(f"runbook ok: {count} active lesson(s)")
+    return 0
+
+
+def validate_documented_resolution(home: Path, resolution: str) -> str:
+    path_text = lesson_single_line(resolution, "--resolution")
+    if " " in path_text:
+        fail("documented --resolution must be a single runbook lesson path")
+    relative = Path(path_text)
+    if relative.is_absolute() or ".." in relative.parts:
+        fail("documented --resolution must be a relative path under runbook/lessons/")
+    if (
+        relative.parts[:2] != ("runbook", "lessons")
+        or relative.suffix != ".md"
+        or relative.name == "README.md"
+    ):
+        fail("documented --resolution must name runbook/lessons/<slug>.md")
+    target = home / relative
+    if not target.is_file():
+        fail(f"runbook lesson does not exist: {path_text}")
+    issues, _ = validate_runbook_entry(target, home, date.today())
+    if issues:
+        fail(f"runbook lesson {path_text} is invalid: " + "; ".join(issues))
+    return path_text
+
+
+def cmd_lesson_resolve(args: argparse.Namespace) -> None:
+    home = project_home()
+    effort, _, fields = resolve_target(home, args.change, args.effort)
+    if fields.get("stage") != "retro":
+        fail(
+            f"{fields.get('change')} [effort={effort}] is stage={fields.get('stage')}; "
+            "lessons resolve only in the retro stage"
+        )
+    path = lessons_path(home, effort)
+    lessons = load_lessons(path)
+    lesson = next((item for item in lessons if item.get("id") == args.id), None)
+    if lesson is None:
+        fail(f"{fields.get('change')} [effort={effort}] has no lesson #{args.id}")
+    current = lesson.get("status")
+    if current not in ("pending", "handed-off"):
+        fail(f"lesson #{args.id} is already {current}")
+    if current == "handed-off" and args.status == "handed-off":
+        fail(f"lesson #{args.id} is already handed-off; resolve it to encoded, documented, or dismissed")
+    resolution = args.resolution.strip()
+    if args.status == "documented":
+        resolution = validate_documented_resolution(home, resolution)
+    else:
+        resolution = lesson_single_line(resolution, "--resolution")
+    lesson["status"] = args.status
+    lesson["resolution"] = resolution
+    lesson["resolved_at"] = date.today().isoformat()
+    save_lessons(path, lessons)
+    print(
+        f"lesson: {fields.get('change')} [effort={effort}] #{args.id} "
+        f"{args.status}: {resolution}"
+    )
 
 
 def cmd_doctor(args: argparse.Namespace) -> None:
@@ -2357,6 +2773,37 @@ def main() -> None:
     retro_resolve.add_argument("--status", required=True, choices=("completed", "rejected"))
     retro_resolve.add_argument("--resolution", required=True)
 
+    lesson_add = sub.add_parser(
+        "lesson-add", help="record a recurring failure lesson (>=2 distinct occurrences) in the effort ledger"
+    )
+    add_target_args(lesson_add)
+    lesson_add.add_argument("--title", required=True, help="failure class")
+    lesson_add.add_argument("--candidate", required=True, choices=LESSON_CANDIDATES, help="proposed durable form")
+    lesson_add.add_argument("--occurrence", action="append", help="evidence pointer; repeat at least twice")
+
+    lesson_list = sub.add_parser("lesson-list", help="list lessons in one or all tracked efforts")
+    add_target_args(lesson_list)
+    lesson_list.add_argument("--status", choices=LESSON_STATUSES)
+
+    lesson_pending = sub.add_parser(
+        "lesson-pending", help="list pending lessons and exit nonzero when any remain"
+    )
+    add_target_args(lesson_pending)
+
+    lesson_resolve = sub.add_parser(
+        "lesson-resolve", help="resolve a pending or handed-off lesson during the retro stage"
+    )
+    add_target_args(lesson_resolve)
+    lesson_resolve.add_argument("--id", type=int, required=True, help="lesson ID from lesson-list")
+    lesson_resolve.add_argument("--status", required=True, choices=LESSON_RESOLVE_STATUSES)
+    lesson_resolve.add_argument(
+        "--resolution", required=True, help="verifier path, runbook lesson path, reason, or pointer"
+    )
+
+    lesson_runbook_check = sub.add_parser(
+        "lesson-runbook-check", help="validate the active runbook lesson files"
+    )
+
     args = parser.parse_args()
     if args.command == "status":
         cmd_status(args)
@@ -2394,6 +2841,20 @@ def main() -> None:
         cmd_retro_list(args)
     elif args.command == "retro-resolve":
         cmd_retro_resolve(args)
+    elif args.command == "lesson-add":
+        cmd_lesson_add(args)
+    elif args.command == "lesson-list":
+        cmd_lesson_list(args)
+    elif args.command == "lesson-pending":
+        return_code = cmd_lesson_pending(args)
+        if return_code:
+            raise SystemExit(return_code)
+    elif args.command == "lesson-resolve":
+        cmd_lesson_resolve(args)
+    elif args.command == "lesson-runbook-check":
+        return_code = cmd_lesson_runbook_check(args)
+        if return_code:
+            raise SystemExit(return_code)
     else:  # pragma: no cover - argparse enforces choices
         fail(f"unknown command: {args.command}")
 
