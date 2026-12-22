@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: Find and read project-home docs indexed in QMD (specs, domains, kb, lessons, research, ideas) and capture or deduplicate idea notes. Use when answering project questions from existing docs, checking prior rulings, design decisions, or failure lessons, finding operational knowledge, or recording an idea in notes/idea/.
+description: Find and read project-home docs indexed in QMD (specs, domains, kb, lessons, research, ideas) and add notes under notes/. Use when answering project questions from existing docs, checking prior rulings, design decisions, or failure lessons, finding operational knowledge, or recording an idea or research note.
 ---
 
 # Project docs
@@ -39,32 +39,10 @@ Not indexed by QMD; read directly when needed:
 
 4. **Snapshot caveat.** The QMD index can lag recent edits (`qmd status` shows last-updated age). When you know a file's path or need just-written content, read it directly with `Read`. After **editing or creating** files under an indexed directory (e.g. an idea note, or a runbook lesson during vibe-mode `retro`), run `qmd update` from the project home root so later searches see it; run `qmd embed -c <collection>` to refresh vector embeddings when semantic recall over new entries matters.
 
-## Capture or deduplicate an idea
+## Naming notes
 
-`notes/idea/` is an inbox for improvement directions nobody has committed to, and its goal is to be empty: an idea leaves once a human adopts or rejects it. An idea stands on its own content, because candidate registries and `progress/` are pruned; never put candidate IDs or source-tracking pointers inside an idea note.
-
-1. Search for same-direction ideas first with `qmd search "<keywords>" -c idea` (or `qmd query` for conceptual overlap). Merge a new thought into an existing note when it points the same way; otherwise create a new file.
-2. File a new idea as `notes/idea/YYYY-MM-DD-<slug>.md` using the registration date and an English kebab-case slug, from this template:
-
-   <idea-template>
-   ---
-   description: <!-- one line, short enough to scan in a listing: what would change and what problem it solves -->
-   ---
-
-   # <!-- title -->
-
-   <!-- background, conclusions so far, open questions -->
-   </idea-template>
-
-3. Run `qmd update` after creating or updating idea notes so the `idea` collection stays current.
-
-For a quick exact listing of every idea and its one-line summary:
-
-```bash
-grep -H '^description:' notes/idea/*.md | sed 's|^notes/idea/||; s|\.md:description:|  |' | sort
-grep -L '^description:' notes/idea/*.md
-```
+Markdown files under `notes/` (such as `notes/idea/` or `notes/research/`) carry a date prefix `YYYY-MM-DD-<slug>.md` with an English kebab-case slug. Documents outside `notes/` do not use a date prefix. Notes need no `description:` frontmatter or listing index — QMD searches their content. Before recording an idea, search `-c idea` for an existing same-direction note.
 
 ## Boundaries
 
-This skill edits only `notes/idea/*.md` (plus the post-edit `qmd update` refresh). Do not edit `specs/`, `domains/`, `runbook/`, or `out-of-scope/` here: domain model writebacks belong to `domain-modeling`, spec changes belong to `spec-change`, and durable runbook lessons follow `vibe-mode/reference/LESSONS.md` (normally persisted during vibe-mode `retro` with explicit user approval).
+This skill writes only under `notes/` (plus the post-edit `qmd update` refresh). Do not edit `specs/`, `domains/`, `runbook/`, or `out-of-scope/` here: domain model writebacks belong to `domain-modeling`, spec changes belong to `spec-change`, and durable runbook lessons follow `vibe-mode/reference/LESSONS.md` (normally persisted during vibe-mode `retro` with explicit user approval).
