@@ -85,6 +85,8 @@ def yaml_error_text(error: yaml.YAMLError) -> str:
 def parse_frontmatter(text: str, label: str) -> dict[str, object] | None:
     match = FRONTMATTER.match(text)
     if match is None:
+        if text.lstrip().startswith("---"):
+            raise Fail(f"{label}: unclosed frontmatter block (missing closing ---)")
         return None
     try:
         data = yaml.load(match.group(1), Loader=FrontmatterLoader)

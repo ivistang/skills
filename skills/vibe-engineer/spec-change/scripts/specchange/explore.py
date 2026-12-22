@@ -157,6 +157,8 @@ def exploration_errors(cdir: Path, require_records: bool = True) -> list[str]:
                 f"{rel(record)}: add at least one `path:line` or primary-source URL citation"
             )
         for raw, line in citations:
+            if raw.startswith(("http://", "https://")):
+                continue
             raw_path = Path(raw)
             target = None
             if not raw_path.is_absolute() and ".." not in raw_path.parts:
