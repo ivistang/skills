@@ -10,7 +10,7 @@ out-of-scope/          # Out-of-scope rulings and decisions
 domains/               # Domain knowledge; start at architecture-map.md / glossary-map.md
 workflow/              # Workflow entry and norms: vibe/, testing.md
 runbook/               # Operational troubleshooting notes; index in runbook/README.md
-runbook/kb/            # Runbook knowledge base; kb QMD collection
+runbook/kb/            # Project knowledge base (business and non-code research knowledge); kb QMD collection
 runbook/lessons/       # Durable English lessons from retro; lessons QMD collection
 notes/                 # Non-authoritative notes: research/ (dated), idea/
 progress/              # Local process records: vibe/<effort-id>/, handoffs/

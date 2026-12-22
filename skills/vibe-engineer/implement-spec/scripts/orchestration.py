@@ -45,6 +45,7 @@ MANUAL_SECTIONS = (
     "Worktree and branch",
     "Base and HEAD",
     "Contract pointers",
+    "Lesson pointers",
     "Repository operations",
     "Scope pointers",
     "Restated requirement",

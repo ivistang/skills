@@ -2131,14 +2131,11 @@ RUNBOOK_LESSONS = Path("runbook/lessons")
 LESSON_LIMIT_EFFORT = 3
 LESSON_LIMIT_TOTAL = 5
 RUNBOOK_ACTIVE_LIMIT = 25
-RUNBOOK_REVIEW_DAYS = 90
 LESSON_STATUSES = ("pending", "encoded", "documented", "dismissed", "handed-off")
 LESSON_RESOLVE_STATUSES = ("encoded", "documented", "dismissed", "handed-off")
 LESSON_CANDIDATES = ("guard", "rule", "runbook")
 H1 = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 CJK = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
-SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
-DATE_TEXT = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
 def lessons_path(home: Path, effort: str) -> Path:
@@ -2312,27 +2309,16 @@ def cmd_lesson_pending(args: argparse.Namespace) -> int:
     return 1
 
 
-def lesson_parse_date(value: object, label: str, issues: list[str]) -> date | None:
-    if not isinstance(value, str) or not DATE_TEXT.match(value):
-        issues.append(f"{label} must be a YYYY-MM-DD date")
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        issues.append(f"{label} must be a valid YYYY-MM-DD date")
-        return None
-
-
 def runbook_title(text: str) -> str | None:
-    match = FRONTMATTER.match(text)
-    body = text[match.end() :] if match else text
-    heading = H1.search(body)
+    heading = H1.search(text)
     return heading.group(1).strip() if heading else None
 
 
 def validate_runbook_entry(
     path: Path, home: Path, today: date
 ) -> tuple[list[str], str | None]:
+    # Lesson documents are free-form English notes; occurrence evidence and
+    # promotion criteria belong to the candidate ledger, not the file body.
     issues: list[str] = []
     try:
         text = path.read_text(encoding="utf-8")
@@ -2340,78 +2326,9 @@ def validate_runbook_entry(
         return [f"cannot read: {error}"], None
     if CJK.search(text):
         issues.append("runbook lessons must be written in English")
-    match = FRONTMATTER.match(text)
-    if match is None:
-        return issues + ["missing frontmatter"], None
-    try:
-        data = yaml.load(match.group(1), Loader=FrontmatterLoader)
-    except yaml.YAMLError as error:
-        return issues + [f"invalid frontmatter: {yaml_error_text(error)}"], None
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        return issues + ["frontmatter must be a mapping"], None
-    for required in ("areas", "verified_at", "verified_commit", "review_by", "source", "guard"):
-        if required not in data:
-            issues.append(f"missing frontmatter field {required}")
-    areas = data.get("areas")
-    if "areas" in data and (
-        not isinstance(areas, list)
-        or not areas
-        or any(not isinstance(item, str) or not item.strip() for item in areas)
-    ):
-        issues.append("areas must be a non-empty list of strings")
-    verified = (
-        lesson_parse_date(data.get("verified_at"), "verified_at", issues)
-        if "verified_at" in data
-        else None
-    )
-    review = (
-        lesson_parse_date(data.get("review_by"), "review_by", issues)
-        if "review_by" in data
-        else None
-    )
-    if verified and review:
-        if review <= verified:
-            issues.append("review_by must be after verified_at")
-        elif (review - verified).days > RUNBOOK_REVIEW_DAYS:
-            issues.append(
-                f"review_by must be within {RUNBOOK_REVIEW_DAYS} days of verified_at"
-            )
-    if verified and verified > today:
-        issues.append("verified_at cannot be in the future")
-    if review and review < today:
-        issues.append(f"review overdue since {review.isoformat()}")
-    commit = data.get("verified_commit")
-    if "verified_commit" in data and (
-        not isinstance(commit, str) or not (commit == "none" or SHA.match(commit))
-    ):
-        issues.append("verified_commit must be a commit SHA or 'none'")
-    source = data.get("source")
-    if "source" in data and (
-        not isinstance(source, str) or not source.strip() or "\n" in source or "\r" in source
-    ):
-        issues.append("source must be a non-empty single-line pointer")
-    guard = data.get("guard")
-    if "guard" in data:
-        if not isinstance(guard, str) or not guard.strip() or "\n" in guard or "\r" in guard:
-            issues.append("guard must be a path or 'none'")
-        elif guard != "none":
-            guard_path = Path(guard)
-            if guard_path.is_absolute() or ".." in guard_path.parts:
-                issues.append("guard must be a relative path inside the project home")
-            elif not (home / guard_path).exists():
-                issues.append(f"guard path does not exist: {guard}")
-    body = text[match.end() :]
     title = runbook_title(text)
     if not title:
-        issues.append("missing H1 failure class")
-    for heading in ("Check", "Action"):
-        content = section(body, heading)
-        if content is None:
-            issues.append(f"missing section: ## {heading}")
-        elif not content.strip():
-            issues.append(f"empty section: ## {heading}")
+        issues.append("missing H1 title")
     return issues, title
 
 

@@ -5,7 +5,7 @@ description: Test-driven development. Use when the user wants to build features 
 
 # Test-Driven Development
 
-TDD is the red → green → refactor loop. It produces two different outputs: executable scenario evidence for the current development and review, and durable tests that protect project health. Do not confuse their quality bars or lifecycles. Read `CODING_STANDARDS.md` before implementing; any UI change must follow the reuse checklist in its UI 改动 section. Read project home `workflow/testing.md` and the repository's `docs/TESTING.md` for test design principles and developer test placement before adding scenario probes or changing test placement.
+TDD is the red → green → refactor loop. It produces two different outputs: executable scenario evidence for the current development and review, and durable tests that protect project health. Do not confuse their quality bars or lifecycles. Read `CODING_STANDARDS.md` before implementing; any UI change must follow the reuse checklist in its UI 改动 section. Use `CODING_STANDARDS.md`「测试判断」「Acceptance 设计」「Story 设计」for test-layer ownership and root `DEVELOPMENT.md` and `package.json` scripts for test command selection before adding scenario probes or changing test placement.
 
 When exploring the codebase, read the project domain glossary (via the root glossary map; if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching (indexed by the architecture map).
 
