@@ -27,6 +27,8 @@ Observe the results independently. Do not repeat the reviewer's static checks or
 
 If a gate or acceptance criterion is red, stop immediately. Preserve the scene, reproduce the failure, and record the command, output pointer, and any bounded-timeout detail. Do not fix product code, do not perform a root-cause fix, and do not edit the ticket body. Append a failed Merge verification comment on the owning ticket with the fail verdict in its body; if the ticket was closed, the coordinator sets its status back to `open` in `main.md`. The coordinator returns the work item to that round's assigned implementer and schedules a fresh review.
 
+When recording a red, check the development lessons listed in the delegation's `Lesson pointers` and cite any matching lesson path alongside the failure signature in the Merge verification comment.
+
 ## 4. Record the Merge verification
 
 Write the Merge verification comment on the owning ticket (slug `merge-verification-a<att>`, kind `merge-verification`). Keep it concise — conclusion, findings, and pointers. Include:

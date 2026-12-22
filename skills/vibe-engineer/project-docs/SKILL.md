@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: Find and read project-home docs indexed in QMD (specs, domains, kb, lessons, research, ideas) and add notes under notes/. Use when answering project questions from existing docs, checking prior rulings, design decisions, or failure lessons, finding operational knowledge, or recording an idea or research note.
+description: Find and read project-home docs indexed in QMD (specs, domains, kb, lessons, research, ideas) and add notes under notes/. Use when answering project questions from existing docs, checking business knowledge or prior rulings, looking up development lessons, or recording an idea or research note.
 ---
 
 # Project docs
@@ -13,8 +13,8 @@ Search project-home knowledge before answering from memory or scanning the whole
 |---|---|---|
 | `specs` | `specs/` | Delivered capability requirements. Authoritative for delivered behavior. |
 | `domains` | `domains/` | Glossaries, architecture topics, ADRs. Authoritative current consensus; for curated domain navigation read `domains/glossary-map.md` or `domains/architecture-map.md` directly, or load `domain-modeling`. |
-| `kb` | `runbook/kb/` | Runbook knowledge-base entries. Operational guidance; verify against current scripts and config before running. |
-| `lessons` | `runbook/lessons/` | Durable failure-class lessons (`## Check` / `## Action`). Consult before repeating risky steps or reviewing recurring defects; verify paths and commands against current code. |
+| `kb` | `runbook/kb/` | Project knowledge base: business knowledge, or domain knowledge from research that has not landed in this codebase (so it does not live in `domains/`). Verify against current code before applying it to code changes. |
+| `lessons` | `runbook/lessons/` | Lessons from actual development on this project: pitfalls, debugging findings, and hard-won experience (free-form English notes). Consult before repeating similar work. |
 | `research` | `notes/research/` | Dated research notes. Non-authoritative and point-in-time: check the date and follow primary-source citations before relying on claims. |
 | `idea` | `notes/idea/` | Uncommitted idea inbox. **Never treat an idea as an approved requirement, roadmap commitment, or design decision.** |
 

@@ -1,6 +1,6 @@
 # Lesson ledger and runbook lessons
 
-A **lesson** is a recurring failure class with at least two independent occurrences, kept until a guard, rule, or runbook lesson prevents it. The **effort ledger** (`progress/vibe/<effort-id>/lessons.json`) holds active lessons for one effort; the **runbook** (`runbook/lessons/<slug>.md`) holds durable English lessons across changes.
+A **lesson** is a recurring failure class with at least two independent occurrences, kept until a check gate, standards rule, or runbook lesson prevents it. The **effort ledger** (`progress/vibe/<effort-id>/lessons.json`) holds active lessons for one effort; the **runbook** (`runbook/lessons/<slug>.md`) holds durable English lessons across changes.
 
 All commands below run with `python3 -B <vibe-mode-skill-dir>/scripts/vibe_state.py <command>` from inside the project home; `--change <change>` or `--effort <effort-id>` selects the target effort.
 
@@ -10,8 +10,8 @@ Record a lesson only when all of these hold:
 
 1. At least two independent occurrences, each with its own evidence pointer.
 2. A one-sentence failure class that still makes sense on another change.
-3. A clear expected observation and a plausible structural home: a guard, a rule document, or a runbook lesson.
-4. No existing verifier, rule document, or runbook lesson already covers it.
+3. A clear expected observation and a plausible structural home for `lesson-add --candidate`: `guard` for a check gate, `rule` for a standards section, or `runbook` for a runbook lesson.
+4. No existing check, standards rule, or runbook lesson already covers it.
 
 A first occurrence stays a normal ticket or defect record. Routine progress, one-off bugs, preferences, and speculation stay in their ordinary records.
 
@@ -51,41 +51,26 @@ Retro is the only stage that resolves lessons and persists runbook lessons:
      --resolution "runbook/lessons/<slug>.md"
    ```
 
-   - `encoded`: load `repo-verifier` and perform the guard or rule action; `--resolution` is the verifier or rule path with its commit.
-   - `documented`: write the runbook lesson from [../templates/RUNBOOK-LESSON.md](../templates/RUNBOOK-LESSON.md) and pass the runbook path as `--resolution`. The command validates the file and refuses an invalid entry. For the other statuses, pass the pointer or reason as `--resolution`.
+   - `encoded`: encode the rule through `repo-verifier` into a check gate or standards section; `--resolution` is the changed config, script, or standards file path with its commit.
+   - `documented`: write a concise English lesson at `runbook/lessons/<slug>.md` (optionally starting from [../templates/RUNBOOK-LESSON.md](../templates/RUNBOOK-LESSON.md)) and pass the runbook path as `--resolution`. Validation checks only that the file is non-empty English markdown with an H1. For the other statuses, pass the pointer or reason as `--resolution`.
    - `dismissed`: give the reason.
    - `handed-off`: give the ticket or change pointer. A handed-off lesson is no longer pending and does not block closing; it may later be resolved again in a later retro to `encoded`, `documented`, or `dismissed`.
 
-   A guard action that changes repository files follows the normal review and merge flow: in `implement`, route it through the current round's ticket; in `integrating`, through the current PR or issue flow; otherwise start a ticket or change. Do not edit verifier code directly after the archive.
+   A guard action that changes repository files follows the normal review and merge flow: in `implement`, route it through the current round's ticket; in `integrating`, through the current PR or issue flow; otherwise start a ticket or change. Do not edit check scripts or configs directly after the archive.
 3. After writing or updating runbook lessons, refresh the `lessons` collection from the project home root with `qmd update` (and `qmd embed -c lessons` when vector recall over new entries is needed).
 
 ## Runbook lesson format
 
-Runbook lessons live in `runbook/lessons/<slug>.md` with a lowercase kebab-case slug, written in English and persisted or modified only in `retro` after explicit user approval (or an explicit user request to edit runbook files). One lesson is one file; its H1 is the failure class and must make sense on another change. No README index is maintained; lessons are found through the `lessons` QMD collection and `rg`. Entry format, review cadence, and retirement rules:
+Runbook lessons live in `runbook/lessons/<slug>.md` with a lowercase kebab-case slug, written in English and persisted or modified in `retro` after explicit user approval (or on an explicit user request to edit runbook files). One lesson is one file with an H1 title.
 
-| Frontmatter field | Meaning |
-|---|---|
-| `areas` | Non-empty YAML list of capabilities, modules, or paths where the lesson applies. |
-| `verified_at` | Date (`YYYY-MM-DD`) the lesson was last checked against the repository. |
-| `verified_commit` | Full commit SHA checked, or `none` when the lesson has no code counterpart. |
-| `review_by` | Date (`YYYY-MM-DD`) for the next review; after `verified_at` and at most 90 days after it. |
-| `source` | One-line pointer to the lesson record, ticket, or evidence. |
-| `guard` | Relative path to the authoritative guard or rule document inside the project home, or `none` for a runbook-only lesson. |
+Lessons come from actual development work on this project. Keep the text free-form: describe the pitfall or symptom, why it happens, and what to do instead, in whatever structure reads clearest. No frontmatter, `review_by` schedule, fixed sections, or embedded evidence log is required — occurrence pointers justify promoting a candidate in the ledger, and do not belong inside the lesson document itself.
 
-The body has two required non-empty sections:
+No README index is maintained; lessons are found through the `lessons` QMD collection and `rg`.
 
-- `## Check` — when and how to detect the failure class, including the expected observation.
-- `## Action` — what to do, pointing to the guard or rule when it exists.
-
-`## Evidence` is optional and records occurrence pointers. Do not restate a guard or rule document's text; point to it. Files must not contain CJK characters, and H1 failure classes must not duplicate an active entry's H1.
-
-Review, budget, and retirement:
-
-- `verified_at` and `verified_commit` record the check; bump both and move `review_by` forward only after re-checking the lesson against the current repository state.
-- The active set has a budget of 25 lessons. Before adding one over budget, merge or retire an existing lesson.
-- Retire a stale or wrong lesson by deleting its file, with the reason recorded in the retro report or resolution. Use Git history for the old content; do not leave inactive entries in the active directory.
-- When a lesson becomes mechanically checkable, encode it through `repo-verifier`, point any remaining runbook lesson at that guard, and retire duplicate prose.
+- The active set has a budget of 25 lessons. Before adding one over budget, merge or retire an existing lesson; H1 titles must not duplicate an active entry's H1.
+- Retire a stale or wrong lesson by deleting its file, with the reason recorded in the retro report or resolution. Use Git history for the old content.
+- When a lesson becomes mechanically checkable, encode it through `repo-verifier` and retire duplicate prose.
 
 ## Closing gate
 
-`lesson-runbook-check` exits nonzero on an overdue, invalid, duplicated, or over-budget runbook entry. `retro → done` (`set --change <change> --stage done --confirm-done`) is refused by `vibe_state.py` unless the effort has no pending lessons and `runbook_issues` passes; resolve or hand off lessons and fix runbook entries before asking the user to confirm closing.
+`lesson-runbook-check` exits nonzero on a non-English, missing-H1, duplicate-title, or over-budget runbook entry. `retro → done` (`set --change <change> --stage done --confirm-done`) is refused by `vibe_state.py` unless the effort has no pending lessons and `runbook_issues` passes.

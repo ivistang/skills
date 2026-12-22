@@ -1,22 +1,3 @@
----
-areas: [<capability or path>]
-verified_at: <YYYY-MM-DD>
-verified_commit: <full-sha or none>
-review_by: <YYYY-MM-DD>
-source: <ticket/comment/change pointer>
-guard: none
----
+# <Lesson title>
 
-# <Failure class>
-
-## Check
-
-<When and how to detect this failure class, including the expected observation.>
-
-## Action
-
-<What to do. Point to the guard or rule path when one owns it.>
-
-## Evidence
-
-<Occurrence pointers that justify the lesson.>
+<What development taught you: the symptom or pitfall, why it happens, and what to do instead. Structure freely; no frontmatter or fixed sections required.>

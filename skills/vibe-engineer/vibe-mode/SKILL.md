@@ -32,7 +32,7 @@ The session loop repeats in every conversation; it is not the stage order. Stage
 
 - **Make operations idempotent.** Reconcile state against Git, local tickets, and the candidate registry at pickup, apply only differences, and assume a session may stop at any transition; writer scripts replace state files atomically.
 - **Guard the context window.** Keep `state.md` as pointers and effort history, with candidates in `candidates.md`; read `status` and the default `show` projection, use `show --full` only for history auditing, and read only the current stage reference and authoritative artifacts instead of past transcripts or copied spec text.
-- **Encode repeated friction in structure.** Repeated mechanical steps belong in scripts; repeated failure classes go into a guard or rule document through the guard action, not into more reminders. Product judgment, slicing, and approvals stay with the user.
+- **Encode repeated friction in structure.** Repeated mechanical steps belong in scripts; repeated failure classes go into a check gate or standards section through the guard action, not into more reminders. Product judgment, slicing, and approvals stay with the user.
 - **Keep one authoritative home.** One fact has one authoritative place; link to it instead of restating it.
 - **Complete reversible mechanics; stop at human gates.** Reversible internal steps proceed and are reported; change consensus, design stability, round 0 breakdown and round scope confirmation, contract drift, merge confirmation, and archive delivery/acceptance stop for the user.
 
@@ -41,11 +41,11 @@ The session loop repeats in every conversation; it is not the stage order. Stage
 These can occur during a stage and are not stages or session-loop steps:
 
 - **Lesson recording.** When a failure class recurs or before repeating a known failure, consult the effort lessons (`lesson-list`) and runbook lessons (`lessons` QMD collection via `project-docs`, or `rg runbook/lessons/`), and record qualifying occurrences in the effort ledger with `vibe_state.py lesson-add` per [reference/LESSONS.md](reference/LESSONS.md). Recording never edits product code, `verifier/`, or runbook lessons and never changes the stage.
-- **Guard action.** During `retro`, when the user selects a pending lesson or authorizes a structural retro candidate, load the `repo-verifier` skill to add or update a guard or rule document, then resolve the lesson or candidate with its pointer. Repository edits follow the owning change and review flow.
+- **Guard action.** During `retro`, when the user selects a pending lesson or authorizes a structural retro candidate, route the rule into an existing check gate or standards section per `repo-verifier` (loaded by the retro stage reference), then resolve the lesson or candidate with its pointer. Repository edits follow the owning change and review flow.
 
 ## Guardrails
 
-- State is a local scheduling pointer; requirements and proof live in Git, `changes/`, `specs/`, local tickets, PRs, and verifier files.
+- State is a local scheduling pointer; requirements and proof live in Git, `changes/`, `specs/`, local tickets, PRs, and check outputs.
 - Initialize state only with explicit user authorization (`init`) after the change directory is committed in `HEAD`; re-entry and split successors need the same authorization.
 - Ask for explicit user approval at every human gate; never approve on the user's behalf.
 - Keep commits local; push only at the round skill's coordinator push points, and let `spec-change archive` commit local ticket files.

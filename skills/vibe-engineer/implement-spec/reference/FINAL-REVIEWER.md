@@ -10,7 +10,8 @@ Read the delegation and load the `ticket-tracker` and `proof-review` skills.
 - the current round coordination ticket and its comments (coordination record, Contract decisions, round scope);
 - every affected implementation and fix ticket's Pre-merge review and Merge verification comments;
 - the delegation's base SHA and reviewed HEAD SHA;
-- the durable Final review comments that establish the last passing baseline.
+- the durable Final review comments that establish the last passing baseline;
+- the delegation's `Lesson pointers` files (development lessons relevant to cross-item pitfalls in the round's scope).
 
 Treat the Pre-merge review as the proof that each work item was implemented correctly, and Merge verification as the proof that the integrated tree was dynamically green. Use each Merge verification's upstream main SHA to distinguish upstream delta from the current change's scope; assess interactions without attributing upstream changes to a ticket.
 

@@ -12,6 +12,8 @@ Read the delegation and load the `ticket-tracker` and `tdd` skills.
 - the change proposal, design, complete target specs, and numbered tasks that govern the work item;
 - the repository's documented coding standards and testing rules before choosing tests or probes.
 
+Read and apply the development lessons in the delegation's `Lesson pointers` (absolute paths, readable directly from the worktree without loading a skill) before designing your approach; apply them during debugging as well as initial implementation.
+
 Read the candidate module map as direction, not as an implementation plan. Keep reconnaissance notes in the current worktree's `.scratch/local/tmp/`.
 
 Follow the `tdd` red-green-refactor loop. Durable tests live at the seams the work item names; scenario probes start in `.scratch/local/tests/`. Read the repository's test documents for the lane and graduation rules.

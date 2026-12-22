@@ -11,6 +11,7 @@ Read the delegation and load the `ticket-tracker` and `code-review` skills.
 - for a re-review, the previous Pre-merge review comment and the exact fix delta;
 - the implementer HEAD diff for this work item only, against the base SHA in the delegation;
 - the acceptance-criterion mapping from the Decomposition comment, and the probes or tests the delegation names.
+- the delegation's `Lesson pointers` files (development lessons selected by the coordinator); a repeat of a documented lesson is a finding.
 
 Review only this work item; take the ticket contract as the source instead of re-deriving it from the code.
 
