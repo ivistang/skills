@@ -25,10 +25,10 @@ python3 -B <skill-dir>/scripts/ticket_tracker.py new --type implementation --cha
 
 ```bash
 python3 -B <skill-dir>/scripts/ticket_tracker.py comment-add <ticket-id> --change <change> \
-  --slug <slug> --kind <kind> --from <draft-file>
+  --slug <slug> --kind <kind>
 ```
 
-Rejects an existing slug, an unknown ticket, a compacted or withdrawn ticket, and an invalid kind. The draft body is normalized to one trailing newline; an empty body is rejected. Prints the comment path.
+Creates the comment file with the frontmatter (`kind`, `created`) and a placeholder body, then prints the comment path; edit that file in place to replace the placeholder with the body (conclusions, findings, and pointers - no narrative or raw output). Rejects an existing slug, an unknown ticket, a compacted or withdrawn ticket, and an invalid kind. Comments are append-only: to revise a published comment, add a new slug rather than editing the old file.
 
 ## Get a ticket path
 

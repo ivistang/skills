@@ -42,6 +42,7 @@ TICKETS = "tickets"
 CHANGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TICKET_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 COMMENT_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+COMMENT_BODY_PLACEHOLDER = "<!-- Comment body: conclusions, findings, and pointers. -->\n"
 COORD_ID = re.compile(r"^spec--implement-(\d+)$")
 IMPL_ID = re.compile(r"^impl--(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)$")
 FIX_ID = re.compile(r"^fix--(\d{2,})-([a-z0-9]+(?:-[a-z0-9]+)*)$")
@@ -1151,8 +1152,7 @@ def cmd_comment_add(args: argparse.Namespace) -> int:
         if kind not in KINDS:
             fail(f"invalid comment kind {kind!r}; expected one of {', '.join(KINDS)}")
 
-        draft = read_text_file(Path(args.from_file), args.from_file)
-        body = normalize_body(draft, "--from")
+        body = COMMENT_BODY_PLACEHOLDER
         content = render_comment([("kind", kind), ("created", now_iso())], body)
         atomic_write(comment_path, content)
         readback_raw = read_raw_ticket(ticket_id, "active", ticket.path)
@@ -1161,6 +1161,7 @@ def cmd_comment_add(args: argparse.Namespace) -> int:
             fail(f"readback failed: comment {ticket_id}/{slug} is missing")
         print(f"comment: {ticket_id}/{slug}")
         print(f"path: {comment_path.relative_to(home).as_posix()}")
+        print(f"edit the file above to replace the placeholder body (comments are append-only: revise by adding a new slug)")
         return 0
 
 
@@ -1274,12 +1275,11 @@ def build_parser() -> Parser:
     new.add_argument("--blocked-by")
     new.set_defaults(func=cmd_new)
 
-    comment_add = sub.add_parser("comment-add", help="append a comment file to a ticket")
+    comment_add = sub.add_parser("comment-add", help="create a comment file with frontmatter and a placeholder body; edit the file in place to fill the body")
     comment_add.add_argument("ticket_id")
     comment_add.add_argument("--change", required=True)
     comment_add.add_argument("--slug", required=True)
     comment_add.add_argument("--kind", required=True)
-    comment_add.add_argument("--from", dest="from_file", required=True)
     comment_add.set_defaults(func=cmd_comment_add)
 
     path = sub.add_parser(

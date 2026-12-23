@@ -52,7 +52,7 @@ The **frontier** lists open implementation and fix tickets whose blockers are al
 
 ## Comments
 
-A comment is one append-only file `comment-<slug>.md`; `slug` matches `^[a-z0-9][a-z0-9-]*$` and is unique within its ticket. Revise by adding a new slug. The script writes the frontmatter shown in [templates/comment.md](templates/comment.md), then a blank line and the normalized body.
+A comment is one append-only file `comment-<slug>.md`; `slug` matches `^[a-z0-9][a-z0-9-]*$` and is unique within its ticket. Revise by adding a new slug. `comment-add` creates the file with the frontmatter shown in [templates/comment.md](templates/comment.md) and a placeholder body, and prints the file path; you then edit that file in place to write the body (conclusions, findings, and pointers - no narrative or raw output).
 
 Comment kinds: `coordination-record`, `contract-decision`, `trivial-change`, `decomposition`, `pre-merge-review`, `merge-verification`, `final-review`.
 
