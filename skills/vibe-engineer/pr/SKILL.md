@@ -7,7 +7,7 @@ description: Use when writing or finalizing a PR body or title.
 
 Use [templates/pr-body.md](templates/pr-body.md) for the PR body. Write the PR title as a short descriptive statement of the delivered outcome, not just a ticket key.
 
-Skip all preambles and keep prose brief. Use the project domain glossary vocabulary (via the root glossary map).
+Skip all preambles and keep prose brief. Use the project domain glossary vocabulary (if the project has one).
 
 ## Self-contained references
 
@@ -15,7 +15,7 @@ Every finding, review reference, or numbered item in the PR body must be self-co
 
 ## Summary
 
-Explain why the change exists, what behavior or outcome it delivers, and the key decisions, tradeoffs, and scope boundaries. Group related changes by concept or problem, not by file or diff shape. Gitea shows the diff, commits, and checks; do not restate them or redraw component, file, or diff trees.
+Explain why the change exists, what behavior or outcome it delivers, and the key decisions, tradeoffs, and scope boundaries. Group related changes by concept or problem, not by file or diff shape. The platform shows the diff, commits, and checks; do not restate them or redraw component, file, or diff trees.
 
 When the change has a runtime or state flow that the diff does not make clear and prose would be longer, you may add one short Mermaid diagram for that flow. Otherwise use prose.
 
@@ -29,7 +29,7 @@ Execution-based evidence is A-tier. Test results, console output. Show the exact
 
 When `.scratch` scenario evidence is present, keep its copied probes in the integration worktree through review and list each relevant path, exact command, and result. Separately identify the durable tests that own long-term coverage, so the reviewer can judge both scenario fidelity and the long-term test portfolio. State any explicit main-worktree retention copy; do not imply that scratch is in the Git branch or that archive will remove it.
 
-The test-delta line is the inflation signal: durable additions must trace to the ticket's graduation verdicts, and an added story whose owner component and browser-observable contract cannot be named is a review finding on its own. Keep the counts honest — lane by lane, not a single total.
+The test-delta line is the inflation signal: durable additions must trace to the ticket's graduation verdicts, and an added durable test whose owner seam and observable contract cannot be named is a review finding on its own. Keep the counts honest — lane by lane, not a single total.
 
 ## Merge Danger
 

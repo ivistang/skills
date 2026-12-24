@@ -47,4 +47,4 @@ Constraints on landing an outcome:
 
 ## Candidate registry
 
-The candidate registry is `progress/vibe/<effort-id>/candidates.md`, owned by `vibe_state.py`; [vibe-mode/reference/STATE.md](../vibe-mode/reference/STATE.md) owns its record fields and commands. This skill evaluates the candidate and returns the compact result; the coordinator writes the returned disposition and exit into the registry.
+The candidate registry is `progress/vibe/<effort-id>/candidates.md`, owned by `vibe_state.py`; the script's commands define the record fields. This skill evaluates the candidate and returns the compact result; the coordinator writes the returned disposition and exit into the registry.

@@ -8,6 +8,7 @@ All commands are flat top-level subcommands of `spec_change.py`.
 | `scaffold` | Create | Create missing change, design, exploration, proposal, task, and target artifacts without overwriting existing work. |
 | `validate` | Validate | Read-only gate check: validate exploration records, design, proposal, tasks, sparse targets, retirements, and target drift against delivered specs. |
 | `reconcile` | Reconcile targets / repair | When `validate` reports stale targets or conflicts, preview or write clean three-way merges of stale targets and report remaining conflicts. |
+| `fix-citations` | Repair exploration records | When `validate` reports dead or out-of-range exploration citations (typically after the change retired the cited files), rewrite each backticked token to a bare path without the line anchor; bare `:line` tokens become prose. Warn when a record would keep no live citation or URL. |
 | `commit` | Commit | Validate, check target drift, stage owned paths, create the scoped active-change commit, and print the readback. |
 | `rename` | Rename | Rename an active change before implementation, update `blocked_by` references in active proposals, and create the scoped rename commit. |
 | `archive` | Archive | Run archive plan checks, apply the archive to delivered specs, move the change to archive, and create the scoped archive commit. |
@@ -121,14 +122,14 @@ Returns 1 when any conflict or error remains, otherwise 0. Without `--write`, ta
 
 ## commit
 
-Purpose: record the active change artifacts in Git. It revalidates the change, checks target drift, stages only owned paths (the change directory plus explicitly included domain docs), refuses unrelated staged work, creates the scoped commit, and prints the Git readback.
+Purpose: record the active change artifacts in Git. It revalidates the change, checks target drift, stages only owned paths (the change directory minus its `tickets/` subtree plus explicitly included domain docs), refuses unrelated staged work, creates the scoped commit, and prints the Git readback.
 
 Syntax: `commit --change <change> [--message MSG] [--include PATH ...] [--accept-conflicts]`
 
 - Revalidates (`validate` rules, including target drift, notes/errors to stderr); validation errors return 1.
 - `--accept-conflicts` skips merge-conflict errors and removal conflicts so manually resolved target files can be committed. Stale or unaccepted errors return 1.
 - `--include PATH` (repeatable) accepts only user-authorized domain doc paths matching `domains/glossary-map.md`, `domains/architecture-map.md`, `domains/<name>/glossary.md`, `domains/<name>/architecture/<file>.md`, or `domains/<name>/adr/<file>.md`; other paths Fail.
-- Scope is the entire `changes/<change>/` directory (including `tickets/`) plus included paths. Any unrelated staged path is refused with Fail before and after staging. Stages with `git add -A -- changes/<change>` plus included paths. Fails if no owned changes are staged or the staged diff is empty.
+- Scope is the entire `changes/<change>/` directory except its `tickets/` subtree (tickets stay uncommitted until the archive route commits them) plus included paths. Any unrelated staged path is refused with Fail before and after staging, and a pre-staged ticket file is refused with Fail. Stages with `git add -A -- changes/<change>` plus included paths, excluding `changes/<change>/tickets`. Fails if no owned changes are staged or the staged diff is empty.
 - `--message` is used verbatim and must have a non-empty subject line. When omitted, the message defaults to `docs(spec): propose <change>` when `HEAD:changes/<change>/proposal.md` is absent, else `docs(spec): update <change>`.
 - Commits and prints the HEAD, `git show --stat --oneline -1`, and status readback.
 - Unstaged unrelated work is left untouched.

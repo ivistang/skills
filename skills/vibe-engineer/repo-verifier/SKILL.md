@@ -16,11 +16,11 @@ A **check** is one automated rule; its **gate** is an existing command or hook t
 
 ## Gate map (first match wins)
 
-How Shoal's gates actually run (see `docs/DEVELOPMENT.md` for the authoritative layering):
+How Shoal's gates actually run (see `DEVELOPMENT.md` for the authoritative layering):
 
 - **pre-commit** runs `lint-staged` (staged files only, seconds-fast).
 - **pre-push** runs `ci:push` (`fmt:check`, `lint`, `typecheck`) for paths outside `PUSH_PATHS_IGNORE` in `scripts/pre-push/push-gate.ts`; this is the mechanical merge blocker.
-- **Merged-tree gates** run `pnpm test`, `pnpm test:storybook`, and `pnpm acceptance` locally around merges.
+- **Merged-tree gates** run `pnpm test` (unit then regression e2e) locally around merges; `pnpm run ci` (typecheck + unit) is the fast full check, and pre-push runs no tests.
 - **Server workflow** `.gitea/workflows/ci.yaml` is a daily scheduled health check plus manual dispatch, not a PR-blocking gate. Keep hook and check commands in root `package.json` recipes so hooks and local gates share one entry instead of duplicating command lists in YAML.
 
 | Gate (home of the rule) | Fits which checks | Automatic trigger | Notes |
@@ -30,11 +30,11 @@ How Shoal's gates actually run (see `docs/DEVELOPMENT.md` for the authoritative 
 | `package.json` / pnpm workspace config | Dependency direction and peer version constraints declarable to the package manager | Install/resolution errors, `pnpm typecheck` | Let package resolution reject invalid edges before writing a manifest scanner. |
 | `tsconfig*.json` (`include`, `paths`, references) | Module resolution coverage, type-check program inclusion | `pnpm typecheck` → pre-push `ci:push` | Use `include` globs over manual `files` enumerations. |
 | Custom AST plugin (oxlint `jsPlugins` or stylelint plugin) | Single-file AST patterns not expressible by the built-in `no-restricted-*` rules | The matching `lint` command | Oxlint `jsPlugins` is marked alpha, though a local plugin works with the object form `{ "name": "shoal", "specifier": "./scripts/lint/<rule>.ts" }` (see `scripts/lint/ticket-reference.ts`); keep plugins small and dependency-free. |
-| Existing test layer (`src/**/*.test.ts`, `.stories.tsx` play, `apps/web/tests/acceptance/*.acceptance.ts`) | Behavior contracts, round-trips, state machines, public export behavior | `pnpm test`, `pnpm test:storybook`, `pnpm acceptance` in merged-tree gates | Pick one authoritative owner layer per `CODING_STANDARDS.md`「测试判断」; put tests beside their seam. Test behavior, not source text. |
+| Existing test layer (`src/**/*.test.{ts,tsx}` Vitest unit/jsdom, `apps/web/tests/e2e/**/*.e2e.ts` regression chains) | Behavior contracts, round-trips, state machines, public export behavior, key user chains | `pnpm run test:unit` and `pnpm run test:e2e` in merged-tree gates | Pick one authoritative owner layer per `CODING_STANDARDS.md` "Testing"; put tests beside their seam. Test behavior, not source text. |
 | Glue script in `scripts/verification/` wired into a root recipe | Cross-file graph / whole-repo closure checks that native lint rules cannot express (e.g. transitive React purity of a pure entry) | Add to an existing recipe such as `lint` (`oxlint ... && node scripts/verification/<topic>.ts`) so pre-push `ci:push` runs it | Lives under `scripts/verification/` to keep checks separate from operational tools in `scripts/`; must run in seconds on the whole repo and follow the glue script rules below. |
 | `lint-staged` entry in `package.json` | Read-only checks meaningful per staged file that fit the pre-commit budget | `pnpm exec lint-staged` on pre-commit | Pass staged files via arguments; keep pre-commit seconds-fast and free of typecheck/build. |
 | `.husky/pre-push` / existing hook script | Rules about git push scope itself (e.g. push-path exemption) | Hook execution on `git push` | Thin wrapper calling root recipes; non-trivial logic moves into tested product modules or delegated tool checks under the glue script rules below. |
-| Scratch probe (`.scratch/local/tests/`) | One-off proof of a change's spec scenario, not a permanent repo invariant | Explicitly via `node scripts/scratch-tests.ts` during development | Lifecycle and graduation follow `docs/DEVELOPMENT.md` and `tdd`; probes do not enter permanent gates. |
+| Scratch probe (`.scratch/**/tests/`) | One-off proof of a change's spec scenario, not a permanent repo invariant | Explicitly via `node scripts/scratch-tests.ts` during development | Lifecycle and graduation follow `DEVELOPMENT.md` and `tdd`; probes do not enter permanent gates. |
 
 ## Glue script rules
 
