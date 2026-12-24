@@ -2714,7 +2714,9 @@ def main() -> None:
     lesson_resolve.add_argument("--id", type=int, required=True, help="lesson ID from lesson-list")
     lesson_resolve.add_argument("--status", required=True, choices=LESSON_RESOLVE_STATUSES)
     lesson_resolve.add_argument(
-        "--resolution", required=True, help="verifier path, runbook lesson path, reason, or pointer"
+        "--resolution",
+        required=True,
+        help="route destination (repo-verifier, project-docs, skill-maintenance), runbook lesson path, reason, or pointer",
     )
 
     lesson_runbook_check = sub.add_parser(

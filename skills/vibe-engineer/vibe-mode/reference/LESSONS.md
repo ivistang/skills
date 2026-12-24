@@ -15,7 +15,7 @@ Record a lesson only when all of these hold:
 
 A first occurrence stays a normal ticket or defect record. Routine progress, one-off bugs, preferences, and speculation stay in their ordinary records.
 
-Budgets: at most 3 pending lessons per effort and 5 across all tracked efforts; merging into an existing pending lesson is always allowed. Recording and consulting never edit product code, specs, `verifier/`, or runbook files, and never change stage or block a round.
+Budgets: at most 3 pending lessons per effort and 5 across all tracked efforts; merging into an existing pending lesson is always allowed. Recording and consulting never edit product code, specs, check gates, standards sections, or runbook files, and never change stage or block a round.
 
 ## Implementation and round work
 
