@@ -40,7 +40,7 @@ The session loop repeats in every conversation; it is not the stage order. Stage
 
 These can occur during a stage and are not stages or session-loop steps:
 
-- **Lesson recording.** When a failure class recurs or before repeating a known failure, consult the effort lessons (`lesson-list`) and runbook lessons (`lessons` QMD collection via `project-docs`, or `rg runbook/lessons/`), and record qualifying occurrences in the effort ledger with `vibe_state.py lesson-add` per [reference/LESSONS.md](reference/LESSONS.md). Recording never edits product code, `verifier/`, or runbook lessons and never changes the stage.
+- **Lesson recording.** When a failure class recurs or before repeating a known failure, consult the effort lessons (`lesson-list`) and runbook lessons (`lessons` QMD collection via `project-docs`, or `rg runbook/lessons/`), and record qualifying occurrences in the effort ledger with `vibe_state.py lesson-add` per [reference/LESSONS.md](reference/LESSONS.md). Recording never edits product code, check gates, standards sections, or runbook lessons and never changes the stage.
 - **Guard action.** During `retro`, when the user selects a pending lesson or authorizes a structural retro candidate, route the rule into an existing check gate or standards section per `repo-verifier` (loaded by the retro stage reference), then resolve the lesson or candidate with its pointer. Repository edits follow the owning change and review flow.
 
 ## Guardrails
