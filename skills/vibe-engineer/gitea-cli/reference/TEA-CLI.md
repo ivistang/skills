@@ -2,7 +2,7 @@
 
 Load this before improvising a `tea` invocation: repository inference, output formats, and the traps below are load-bearing.
 
-`tea` infers the repository from the current Git remote; project home's remote is the docs repository and fails inference. Pass `--repo <local-repo-path-or-slug>` to the subcommand (`tea issues <n> --repo repos/shoal-agent -o json`, `tea api ... --repo shoalbench/shoal-agent`).
+`tea` infers the repository from the current Git remote. When the working directory is not inside a clone of the target repository — e.g. a project home whose remote points at a docs repository — inference fails, so pass `--repo <local-repo-path-or-slug>` to the subcommand (`tea issues <n> --repo <owner>/<repo> -o json`, `tea api ... --repo <owner>/<repo>`).
 
 ## Everyday operations
 

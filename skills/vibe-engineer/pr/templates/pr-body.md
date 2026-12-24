@@ -10,7 +10,7 @@
 
 - **Scenario probes (when `.scratch` evidence is present):** <integration-worktree path, exact command, result>
 - **Durable coverage:** <scenario → authoritative state/adapter/wiring tests>
-- **Test delta:** <durable ±N per lane (node / property / story / acceptance) — every added story names its owner component and browser-observable contract — · scratch +S (dies with the worktree) · retired −R with reason>
+- **Test delta:** <durable ±N per test lane (the repository's lanes) — every added durable test names the contract and seam it owns · scratch +S (dies with the worktree) · retired −R with reason>
 - **Scratch retention:** <integration worktree, plus any explicit main-worktree copy>
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>

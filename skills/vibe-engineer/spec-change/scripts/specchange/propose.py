@@ -1072,6 +1072,7 @@ def commit(args: argparse.Namespace) -> int:
         return 1
 
     change_rel = rel(cdir)
+    tickets_rel = f"{change_rel}/tickets"
     includes: list[str] = []
     for raw in args.include or []:
         path = rel(REPO / raw)
@@ -1080,9 +1081,16 @@ def commit(args: argparse.Namespace) -> int:
         includes.append(path)
     scope = [change_rel, *includes]
     for path in staged():
+        if within(path, [tickets_rel]):
+            raise Fail(
+                f"staged ticket file: {path}; tickets commit with the archive route"
+            )
         if not within(path, scope):
             raise Fail(f"unrelated staged file: {path}")
-    git("add", "-A", "--", change_rel, *includes)
+    # The owned set for a change directory excludes its tickets/ subtree
+    # unconditionally; tickets stay uncommitted until the archive route
+    # compacts and commits them.
+    git("add", "-A", "--", change_rel, *includes, f":(exclude){tickets_rel}")
     current = staged()
     if not current:
         raise Fail("no owned changes to commit")
@@ -1253,6 +1261,13 @@ def add_commands(cmd: argparse._SubParsersAction) -> None:
     rc.add_argument("--change", required=True)
     rc.add_argument("--write", action="store_true", help="write cleanly merged results to target files")
     rc.set_defaults(func=reconcile)
+    fc = cmd.add_parser(
+        "fix-citations",
+        help="rewrite dead or out-of-range exploration citations to bare paths",
+    )
+    fc.add_argument("--change", required=True)
+    fc.add_argument("--write", action="store_true", help="apply the rewrites (default: dry run)")
+    fc.set_defaults(func=explore.fix_citations)
     co = cmd.add_parser("commit", help="validate and commit change artifacts")
     co.add_argument("--change", required=True)
     co.add_argument(

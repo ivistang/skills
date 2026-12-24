@@ -430,6 +430,9 @@ def apply_and_commit(
         raise Fail("merge conflicts remain; resolve them in the target files and rerun archive")
     if show_reconcile(run_reconcile(name, True)):
         raise Fail("merge changed while applying; resolve the target files and rerun archive")
+    healed = explore.heal_citations(cdir, write=True)
+    if healed:
+        print(f"healed {healed} stale exploration citation(s)")
 
     tickets_compacted, comments_folded = compact_tickets(cdir)
     (cdir / "spec-delta.md").write_text(

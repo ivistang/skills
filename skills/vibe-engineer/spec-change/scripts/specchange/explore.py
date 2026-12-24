@@ -15,6 +15,7 @@ from .common import (
     SPECS,
     UPDATED_DATE,
     Fail,
+    change,
     code_heads,
     exploration_records,
     git,
@@ -37,6 +38,7 @@ DOMAIN_INCLUDE = re.compile(
     r"^(?:domains/(?:glossary-map|architecture-map)\.md|"
     r"domains/[a-z0-9-]+/(?:glossary\.md|architecture/[^/]+\.md|adr/[^/]+\.md))$"
 )
+CITATION = re.compile(r"`([^`\s]+):(\d+)`")
 
 EXPLORATION_MD = """---
 commit: {sha}
@@ -150,7 +152,7 @@ def exploration_errors(cdir: Path, require_records: bool = True) -> list[str]:
         for name in EXPLORATION_SECTIONS:
             if not sections.get(name):
                 found.append(f"{rel(record)}: missing or empty '## {name}'")
-        citations = re.findall(r"`([^`\s]+):(\d+)`", text)
+        citations = CITATION.findall(text)
         external_sources = re.findall(r"https?://[^\s)`>\]]+", text)
         if not citations and not external_sources:
             found.append(
@@ -184,6 +186,98 @@ def exploration_errors(cdir: Path, require_records: bool = True) -> list[str]:
     return found
 
 
+def resolve_citation(raw: str) -> tuple[Path, str] | None:
+    """Resolve a citation path to an existing file.
+
+    Compound tokens such as ``path:80/:96`` carry stray ``/:line`` suffixes;
+    they are trimmed before each existence probe so the surviving path is the
+    one the author meant. Returns the file and the trimmed path, or None.
+    """
+    trimmed = trim_junk(raw)
+    parts = Path(trimmed)
+    if parts.is_absolute() or ".." in parts.parts:
+        return None
+    for base in (REPO, *(repo["repo"] for repo in repos())):
+        candidate = (base / parts).resolve()
+        try:
+            candidate.relative_to(base.resolve())
+        except ValueError:
+            continue
+        if candidate.is_file():
+            return candidate, trimmed
+    return None
+
+
+def heal_citations(cdir: Path, write: bool) -> int:
+    """Rewrite dead or out-of-range exploration citations to bare paths.
+
+    Retired files lose their line anchor and keep the path identity; lines
+    that no longer exist in a surviving file lose only the anchor. Compound
+    tokens such as ``path:80/:96`` collapse to their surviving path. Run
+    validate afterwards; a record left
+    with no live citation or URL needs a new source from its author.
+    """
+    changed_total = 0
+    for record in exploration_records(cdir):
+        text = record.read_text(encoding="utf-8")
+        pieces: list[str] = []
+        last = 0
+        changed = 0
+        for match in CITATION.finditer(text):
+            raw, line = match.group(1), match.group(2)
+            if raw.startswith(("http://", "https://")):
+                continue
+            resolved = resolve_citation(raw)
+            if resolved is not None and int(line) <= len(
+                resolved[0].read_text(encoding="utf-8", errors="replace").splitlines()
+            ):
+                continue
+            else:
+                path_only = resolved[1] if resolved is not None else trim_junk(raw)
+                replacement = f"`{path_only}`"
+            changed += 1
+            pieces.append(text[last : match.start()])
+            pieces.append(replacement)
+            last = match.end()
+        if not changed:
+            continue
+        healed = "".join(pieces) + text[last:]
+        changed_total += changed
+        print(f"{rel(record)}: {changed} citation(s) to heal")
+        if write:
+            record.write_text(healed, encoding="utf-8")
+            survivors = len(CITATION.findall(healed)) + len(
+                re.findall(r"https?://[^\s)`>\]]+", healed)
+            )
+            if not survivors:
+                print(
+                    f"{rel(record)}: no live citation or URL left; "
+                    "the record needs a new source from its author"
+                )
+    if changed_total and not write:
+        print("dry run; rerun with --write to apply")
+    return changed_total
+
+
+def trim_junk(raw: str) -> str:
+    stripped = raw
+    while True:
+        for pattern in (r"/:\d+$", r":\d+$", r"/$"):
+            candidate = re.sub(pattern, "", stripped)
+            if candidate != stripped:
+                stripped = candidate
+                break
+        else:
+            return stripped
+
+
+def fix_citations(args: argparse.Namespace) -> int:
+    cdir = change(args.change)
+    if not cdir.is_dir():
+        raise Fail(f"change not found: {rel(cdir)}")
+    healed = heal_citations(cdir, args.write)
+    print(f"healed: {healed} citation(s)")
+    return 0
 def inventory(_args: argparse.Namespace) -> int:
     print("HEAD:", git("rev-parse", "HEAD").strip())
     heads = code_heads()
