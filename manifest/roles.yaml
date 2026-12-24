@@ -3,8 +3,20 @@ roles:
   - id: vibe-engineer
     description: vibe coding 工程师
     resources:
-      knowledge: &a1
+      knowledge:
         - common
         - vibe-engineer
+      skills:
+        - common
+        - vibe-engineer
+      agents:
+        - common
+        - vibe-engineer
+  - id: assistant
+    description: 通用日常助手
+    resources:
+      knowledge: &a1
+        - common
+        - assistant
       skills: *a1
       agents: *a1
