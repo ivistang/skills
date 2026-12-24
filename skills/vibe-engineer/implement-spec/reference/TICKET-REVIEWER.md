@@ -21,6 +21,7 @@ Run `code-review` on the work-item diff, with the ticket body (or fix ticket bod
 
 - **Standards pass**: documented coding standards, the repository's test-layer and UI-reuse rules, and the generic smell baseline from the review skill. Report only rules tooling does not enforce.
 - **Spec pass**: requirement and scenario fidelity for this work item, missing or partial behavior, and scope creep.
+- **Behavior probe**: when the diff carries stateful behavior (ordering, caching, recovery, error paths) that the work item's own tests do not already force, run a small disposable probe against the committed module and record the observed result in the review; unit gates miss what only a live call sequence reveals. Delete the probe after the review.
 
 ## Decomposition match
 
@@ -44,7 +45,7 @@ Statically check every numbered acceptance criterion (`AC-1`, `AC-2`, ...) in th
 
 Record the result as a concise table in the Pre-merge review citing pointers, for example `AC-3: pass — <command/test pointer>`. The merger owns the full acceptance run; run only a minimal targeted check when the evidence for a high-risk criterion is insufficient or ambiguous, and say exactly what you ran.
 
-Review every added or modified acceptance criterion against the repository-documented ledger and evidence requirements. Account for every changed criterion, and open and inspect applicable visual evidence against the documented contracts. Visual acceptance requires that inspection; a green gate exit code or isolated component state is not enough.
+Review every added or modified acceptance criterion against the mapped test proofs: each criterion maps to an executable command or test whose expected observation distinguishes pass from fail. Judge durable coverage against the repository's durable test lanes and the disposable scratch probes handed off with the work item.
 
 ## Drift and shared guards
 

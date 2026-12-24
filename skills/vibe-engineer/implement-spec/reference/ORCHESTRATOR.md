@@ -45,10 +45,11 @@ Record an owner and next action for every red in `progress.md`. Before routing, 
 Always:
 
 - Proof records live only in ticket comments. Ticket bodies and comments never reference candidates; every fact execution needs is written into the ticket itself.
+- Verify the commit ledger with `git log` on the branch before writing any record that names commits or files — review delegations, Decomposition comments, final-review baselines. Worker completion messages under-report; the ledger, not the message, is the source.
 - Every in-flight work item maps to a ticket. Implementation tickets carry approved implementation scope; the approved plan normally supplies them, and a blocking pre-existing defect adds one self-contained implementation ticket to the current round. Fix tickets carry later repairs and a self-contained one-sentence defect restatement with their own acceptance criteria; they have no Decomposition comment and still receive Pre-merge review and Merge verification.
 - A local gate or acceptance red blocks push and merge; a pre-existing status, a pending candidate, or a PR note does not waive it.
 - AC numbering stays stable: additions take the next number; a replaced or cancelled AC is explained in the Contract decision.
-- At round start, list the effort's pending lessons with `vibe_state.py lesson-list --change <change> --status pending` and search durable runbook lessons through the `lessons` QMD collection (`project-docs` skill) or `rg` over `runbook/lessons/`; pass matching lesson IDs or file paths in each delegation's Lesson pointers. When a failure class recurs or before repeating a known failure, record its occurrence pointers with `vibe_state.py lesson-add` per [vibe-mode/reference/LESSONS.md](../../vibe-mode/reference/LESSONS.md); lesson resolution stays in retro.
+- At round start, list the effort's pending lessons with `vibe_state.py lesson-list --change <change> --status pending` and search durable runbook lessons through the `lessons` QMD collection (`project-docs` skill) or `rg` over `runbook/lessons/`; pass matching lesson IDs or file paths in each delegation's Lesson pointers. When a failure class recurs or before repeating a known failure, record its occurrence pointers with `vibe_state.py lesson-add`; lesson resolution stays in retro.
 
 ## Contract drift and shared guards
 
@@ -85,6 +86,7 @@ A round closes when all of these hold:
 - every review finding from the round is fixed and re-reviewed;
 - the final HEAD has a passing Final review whose exact SHA is durable on the round coordination ticket, and the final freshness barrier names that HEAD and its upstream main SHA;
 - the final HEAD is pushed;
+- the pushed HEAD carries the round comment on the change PR, whose number `state.md` records as the `pr` pointer;
 - every unexecuted finding is recorded as a pending candidate;
 - every qualifying recurring failure class observed in the round is recorded in the effort lesson ledger with `vibe_state.py lesson-add`; pending lessons carry to retro;
 - durable ticket records let the next round or the `integrating` handoff proceed without local reports.
