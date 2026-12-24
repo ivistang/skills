@@ -18,6 +18,8 @@ If a previous merger already landed the ticket merge but could not finish verifi
 
 ## 3. Verify the merged tree
 
+If the merge touches the workspace dependency graph — a new package or dependency, visible in the merged `pnpm-lock.yaml` or a `package.json` diff — run `pnpm install --frozen-lockfile` before the gates. Gates on a stale install fail with resolution noise instead of the merge's real result.
+
 On the merged tree, run:
 
 - the project-documented required gates for this merge;

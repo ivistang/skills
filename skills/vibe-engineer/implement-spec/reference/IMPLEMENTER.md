@@ -16,7 +16,7 @@ Read and apply the development lessons in the delegation's `Lesson pointers` (ab
 
 Read the candidate module map as direction, not as an implementation plan. Keep reconnaissance notes in the current worktree's `.scratch/local/tmp/`.
 
-Follow the `tdd` red-green-refactor loop. Durable tests live at the seams the work item names; scenario probes start in `.scratch/local/tests/`. Read the repository's test documents for the lane and graduation rules.
+Follow the `tdd` red-green-refactor loop. Durable tests live at the seams the work item names; scenario probes start in `.scratch/**/tests/`. Read the repository's test documents for the lane and graduation rules.
 
 For a fix ticket, its body holds a self-contained one-sentence defect restatement and its own acceptance criteria. That body is the decomposition; do not add a Decomposition comment to a fix ticket.
 
