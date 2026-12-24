@@ -17,6 +17,8 @@ Shared reference that two user-invoked skills both need can live in neither: wit
 
 Describe the work and its completion criterion, then load the skill directly: `Load the ticket-tracker skill` — not a wrapped call like `call the ticket-tracker skill to append a comment`. The loaded skill supplies the commands and method. Once a skill is loaded, later steps do not repeat its routing (`ticket operations go through ticket-tracker`): the loaded skill's instructions are the single source for how its operations run.
 
+Reference other skills at the interface level — the script, command, or data file you act on (e.g. `vibe_state.py lesson-add`, the effort's `state.md`) — never their documentation; relative routes break when skill directories move, and same-directory links may stay relative.
+
 ## Instruction style
 
 - **State the action, not ownership.** Name the actor only where a step needs it (`The coordinator records...`); drop ownership and authority labels (`owns...`, `is the reviewer's responsibility`, `has authority to...`) that add no behavior. Where authority is a real boundary, state the allowed or forbidden action instead.

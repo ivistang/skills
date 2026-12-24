@@ -36,7 +36,7 @@ Each candidate has exactly one primary destination. Never route skill edits thro
 
 - **Repository structure** (stored in `retro.json` as `destination: repo-verifier`) → place the rule into its owning tool config, root recipe, test layer, or standards section per `repo-verifier`'s steps and gate map.
 - **Project documentation** → the owning repository document (`CODING_STANDARDS.md`, domain/architecture docs, `docs/`, AGENTS instructions) through the repository's normal documentation flow; keep it separate from skill edits. (Stored in `retro.json` as `destination: project-docs`, a label unrelated to the `project-docs` lookup skill.)
-- **Agent-environment skills** → direct skill maintenance: edit the affected `.zcode/skills/**` `SKILL.md`, reference, or script using the `writing-for-agents` skill. Do not create a ticket, spec change, or archive entry for a skill improvement, and do not mix skill files with project artifacts. Validate references/scripts and report the changed paths.
+- **Agent-environment skills** → direct skill maintenance: edit the affected `SKILL.md`, reference, or script in the project's untracked skill directories using the `writing-for-agents` skill. Do not create a ticket, spec change, or archive entry for a skill improvement, and do not mix skill files with project artifacts. Validate references/scripts and report the changed paths.
 
 Mechanical rules go into an existing check gate; judgment rules go into the owning standards section. A skill step that only repeats an existing authority should point to that authority instead.
 
